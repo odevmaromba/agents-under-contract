@@ -1294,7 +1294,7 @@ describe('lint-typecheck — edição que o Stop não vai checar avisa; Stop mor
     assert.equal(chamadas(dir, 'tsc'), 1, 'morreu com o tsc rodando: a fila já tinha sido consumida');
     unlinkSync(join(dir, 'tsc-dorme'));
     writeFileSync(join(dir, 'tsc-saida.txt'), 'a.ts(1,7): error TS2322: x\nb.ts(1,7): error TS2322: y\n');
-    editTs(dir, 'b.ts', s); // new turn: new queue next to the orphaned taken one
+    editTs(dir, 'b.ts', s); // new turn: new queue next to the orphaned claimed file
     const r = stop(s);
     assert.notEqual(r.stdout, '', 'antes do fix: a tomada já tinha sido apagada e a edição sumia calada');
     const { decision, reason } = JSON.parse(r.stdout);

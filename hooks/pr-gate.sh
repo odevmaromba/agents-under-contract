@@ -13,15 +13,15 @@
 #     `--mirror`, if bare), a target the gate does not prove; `git push -u origin <branch>` proves it.
 #  3. Secret-read guard: deny Bash reads of .env*/keys/credentials — closes the
 #     bypass around the native Read(.env*) deny (cat/rtk read are Bash, not Read).
-#     Defense in depth, FROZEN: the boundary is the Bash sandbox (see "Fronteira
-#     com o sandbox" below). A new read route goes to the denyRead of the sandbox config, not here.
+#     Defense in depth, FROZEN: the boundary is the Bash sandbox (see "Boundary
+#     with the sandbox" below). A new read route goes to the denyRead of the sandbox config, not here.
 #  4. `--arm`: called by hand (`bash pr-gate.sh --arm`), writes its token into the sentinel of the repo+branch
 #     of the cwd. It is the ONLY way to arm the gate — `touch` no longer works.
 #
 # Detection runs TOKENIZED in python3 (shlex), not by substring: `git 'push'`,
 # `git  push`, `/usr/local/bin/gh pr create`, `\gh pr create` and `bash -c "gh pr
 # create"` slipped through the `case *"git push"*`, and the loose match of
-# verb+file denied a command that only QUOTED a secret (lv7 review 2026-08-18,
+# verb+file denied a command that only MENTIONED a secret (lv7 review 2026-08-18,
 # all reproduced by running the hook).
 #
 # --- D1 (real false positive): effective dir comes from the COMMAND, not from the session -------
@@ -142,7 +142,7 @@ PATTERN_FIRST = {"grep","rg","sed","awk","jq","yq","gawk","mawk","nawk","gsed","
 # `_pf_partes` splits by POSITION (program texts, files read, values of other flags).
 _PF_FAM = {"awk": "awk", "gawk": "awk", "mawk": "awk", "nawk": "awk", "sed": "sed", "gsed": "sed",
            "grep": "grep", "ggrep": "grep", "rg": "rg", "jq": "jq", "yq": "jq"}
-# short letters that consume a value: (program text, file, other value). ONLY letters with a CERTAIN value:
+# short letters that consume a value: (program text, file, other value). ONLY letters that SURELY take a value:
 # marking too many throws the file in the place of the pattern (`grep -r KEY .env` with the `-r` eating `KEY`).
 _PF_CURTA = {"awk": ("e", "fEil", "vFW"), "sed": ("e", "f", "l"), "grep": ("e", "f", "ABCmdD"),
              "rg": ("e", "f", "ABCmgtTjMrE")}
@@ -535,7 +535,7 @@ _RTK_TOK = re.compile(r"(?<![^\s;&|()])rtk[ \t]+")
 def assinatura_chamada():
     """(hash, n) of the tool call that consumes the sentinel, so the grace (D9) accepts only the RE-ISSUE of it in the
     form of the rtk-rewrite. The rewrite puts `rtk ` in front of the commands (`cd x && rtk gh pr create ...`)
-    and trims whitespace from the end: the hash is of the command without those `rtk `, with HORIZONTAL WHITESPACE collapsed
+    and trims whitespace at the ends: the hash is of the command without those `rtk `, with HORIZONTAL WHITESPACE collapsed
     (line break NOT: in the shell it separates commands, and `gh pr create\n--base x` would become another call), and `n`
     counts the `rtk `. Bash only: the rtk-rewrite only has a Bash matcher, so the lean-ctx shell and MCP are never
     rewritten and have no grace (None).
@@ -613,7 +613,7 @@ def consumir(token, via):
 PR_LIBERADO = []
 # PR that passed the gate in ANY reading of the line (continuation in quotes, lexical pass). Decides the
 # consumption at the end; PR_LIBERADO stays per reading and only counts "more than one PR". Discarding the PR of
-# a reading left the sentinel left over when only it saw it (lv7 round 4, N4).
+# a reading left the sentinel unconsumed when only that reading saw the PR (lv7 round 4, N4).
 PR_VISTO = []
 # `pr-gate.sh --arm` on the SAME line as a PR: the sentinel is consumed here, in the analysis, and the --arm
 # runs AFTER and re-arms — the next PR goes out without review (`gh pr create; bash pr-gate.sh --arm`,
@@ -1220,7 +1220,7 @@ def tokens(seg):
 # `rtk proxy|err|test|summary <cmd>`, `rtk run <args>` / `-c <str>` (sh -c of the joined args),
 # `lean-ctx|lcx -c <str>` / `raw <str>` and the package runners (`pnpm exec`, `npx`, `uv run`...). Without
 # unwrapping, the head became `proxy`/`run`/`exec` and no guard saw the real git/gh/cat. It is a denylist:
-# the catch-all for wrapped git/gh (main) covers the rest of the class.
+# the catch-all for wrapped git/gh (in principal()) covers the rest of the class.
 RTK_EXEC = {"proxy", "err", "test", "summary"}
 # rtk subcommands that PRINT the file: `rtk read .env` shows the secret, and rtk-rewrite swaps `cat`
 # for `rtk read`. They become `cat` for the read guard (lv7 T2 E6). grep/rg/find/curl/wget already fall into the
@@ -1722,8 +1722,8 @@ SAFE_GIT = {
     "merge-file", "checkout-index", "update-server-info", "diff-tree",
 }
 
-# command carriers: git executes an external command named by these envs/keys during a
-# non-safe verb (editor, pager, external diff/ssh/hook/textconv/filter). A `git push` there is
+# command carriers: git executes an external command named by these envs/keys during an
+# otherwise-safe verb (editor, pager, external diff/ssh/hook/textconv/filter). A `git push` there is
 # triggered by GIT, does not become a Bash tool call, and escapes the gate — same class as `rebase --exec`,
 # only via -c/env instead of a flag. They only count when they come IN the command (inline prefix, export on the
 # same line, or -c): the hook never reads the OS environment, only the command string.
@@ -1876,7 +1876,7 @@ _DOTGLOB = []   # dotglob/globdots turned on somewhere in the line: `*` now matc
 _ENV_SEGURO = {"TMPDIR", "TMP", "TEMP", "HOME", "PWD", "CLAUDE_PROJECT_DIR"}
 # names in _ENV_SEGURO that the line may have changed (see _env_tocado): these do not count as safe
 _ENV_TOCADO = set()
-_FOR = chr(0)     # separator of the words of `for X in a b`: each iteration is worth ONE (see the head $X)
+_FOR = chr(0)     # separator of the words of `for X in a b`: each iteration takes ONE (see the head $X)
 
 def _env_tocado(cmd):
     """names in _ENV_SEGURO that appear outside `$X`/`${X}` (assignment, prefix `X=v sh -c`, export,
@@ -1968,7 +1968,7 @@ def _expansoes_cruas(seg):
 
 def operandos_push(resto):
     """positionals of the push, skipping a flag that consumes the next token (`-o ci.skip`,
-    `--push-option x`, `--receive-pack p`, `--repo r`). `sem_flags` only via `-x`: the value fell
+    `--push-option x`, `--receive-pack p`, `--repo r`). `sem_flags` only saw `-x`: the value fell
     in the remote slot and the real remote became a refspec — `git push -o ci.skip origin` sitting on
     master passed (2026-09-22)."""
     saida, i = [], 0
@@ -2059,7 +2059,7 @@ def _estouro(_sig, _frm):
                  "o hook em 5 s e hook morto nao bloqueia). Fail-closed: divida o comando em chamadas "
                  "menores. Num gh pr create, o lento e o hash do diff do repo (git diff HEAD).")
         except SystemExit:
-            os._exit(0)   # JSON already out (flush): without unwinding, a stuck child git does not hold the output
+            os._exit(0)   # JSON already out (flush): without unwinding, a stuck child git does not hold up the exit
 
 if hasattr(signal, "setitimer"):
     try:
@@ -2391,7 +2391,7 @@ def _norm_eqsubst_txt(cmd):
             out.append(c); out.append(cmd[i + 1]); i += 2; continue
         if c == _SQ and q is None:   # single quote ONLY opens state outside double quote; inside "..."
             q = _SQ; out.append(c); i += 1; continue   # it is literal (round 17 item 0/item 2/item 5: without the
-        if c == _DQ:                                    # guard q is None the state desynced
+        if c == _DQ:                                    # guard q is None the state desynced)
             q = None if q == _DQ else _DQ; out.append(c); i += 1; continue
         if q is None and cmd[i:i + 3] == "${(":
             # zsh expansion flags ${(f)VAR}: the inner ( broke segments/tokens and the shell head
@@ -2799,7 +2799,7 @@ def _sink_estagios(cmd, inicio):
 def sink_shell_pipe(cmd):
     """A pipe stage after the 1st inherits the pipe stdin; a bare shell there reads the program from stdin
     (invisible to the gate). The body of a substitution / process-substitution (>(bash), <(...), $(...))
-    is fed by the WHOLE pipe -> includes stage 0. Fail-closed: scans everything."""
+    is ENTIRELY fed by a pipe -> includes stage 0. Fail-closed: scans everything."""
     for _corpo in substituicoes(cmd, True):
         _corpo = sem_heredoc_todos(_corpo)    # `$(cat <<\x27EOF\x27 .. `bash` .. EOF)`: text, not a pipe
         _sink_estagios(_corpo, 0)
@@ -2849,7 +2849,7 @@ _PR_GRAPHQL = re.compile(r"createPullRequest\s*\(")    # the mutation; file/test
 # argv with literal "pr", "create" in a program that has the literal "gh" (`spawnSync("gh", ["pr", "create"])`
 # too), or the command string handed to something that runs a shell (`os.system("gh pr create")`,
 # `execSync(`gh pr create`)`, `shlex.split(..)`, helper `sh(..)`/`run_cmd(..)`, `["bash", "-c", ".."]`).
-# A loose mention does not match: print/echo, `.split("gh pr create")` of a log parser, the data of sonda-log.mjs and
+# A loose mention does not match: print/echo, `.split("gh pr create")` of a log parser, the data of a log probe and
 # the `command: "gh pr create"` of pr-gate.test.mjs. A comment or docstring with the WHOLE form matches (asks for
 # the lv7 without opening a PR; no file in the ecosystem has this today). Left to the sandbox: argv built in
 # pieces (`a = ["gh", "pr"]; a += [sub]`), command in a variable before system(), helper with another name
@@ -3225,7 +3225,7 @@ def _yaml_aliases(texto):
     Top level only with a SIMPLE key (_YAML_TOPO: plain [A-Za-z0-9_.-] or quoted without a backslash): yaml.v3
     decodes escapes in the key and gh 2.98 registers the alias of `"<barra>x61liases":`/`"aliase<barra>u0073":`,
     and reads the whole indented document (`  aliases:` with the pairs further in) — the line-by-line reading
-    goes through {} in all three. Also None: a line break that yaml.v3 accepts and the split by LF does not (lone CR,
+    saw {} in all three. Also None: a line break that yaml.v3 accepts and the split by LF does not (lone CR,
     NEL, LS, PS), directive, tag, anchor, merge `<<`, complex key `?`, flow, 2nd document."""
     texto = texto.replace("\r" + _NL, _NL)
     if re.search("[\r\x85\u2028\u2029]", texto):
@@ -3449,7 +3449,7 @@ def _gh_casa_palavra(k, pw, aw):
 def _gh_alias_casa(aliases, pos, aberto=False):
     """aliases whose name (words; the 1st canonicalized by the cobra aliases) is a prefix of the positionals:
     [(nome, n_palavras, expansoes, via_curinga)]. A positional that only the shell resolves matches any
-    word (via_wildcard). aberto=True (xargs): a name LONGER than the visible positionals matches if the
+    word (via_curinga). aberto=True (xargs): a name LONGER than the visible positionals matches if the
     start fits, because stdin completes the rest. Fail-closed union, does not reproduce all the validity of gh."""
     res = []
     for nm, exps in aliases.items():
@@ -4057,8 +4057,8 @@ def _git_gh_embrulhado(args, env_linha=None, d=None, d_incerto=False):
 
 
 def _segs_sens(cmd, profundidade=0):
-    """segments + substitution body + `bash -c` body for the P1-09 pre-scan. The main executor
-    (_fluxo/_arvore) replaced the old expandir(), which did this; without the bodies, `echo
+    """segments + substitution body + `bash -c` body for the P1-09 pre-scan. The executor of
+    principal() (_fluxo/_arvore) replaced the old expandir(), which did this; without the bodies, `echo
     $(echo .env) | xargs cat` lost the literal (merge with master, 2026-10-05). It only reads: what denies
     depth is the executor."""
     base = segmentos(cmd)
@@ -4120,7 +4120,7 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
     herdado = herdado or {}
     if tool == "mcp__github__create_pull_request":
         pr_gate(cwd)          # MCP carries no command: the dir is the session one itself
-    dir_atual = cwd           # effective dir, updated by the command own `cd`
+    dir_atual = cwd           # effective dir, updated by the `cd` calls inside the command itself
     # `cd`/`popd`/GIT_DIR that cannot be resolved without executing. Also comes from the parent: `cd $M && eval
     # \x27git push\x27` (and find -exec, env -S, bash -c) recursed with the parent dir taken as certain.
     dir_incerto = bool(herdado.get("dir_incerto"))
@@ -4147,7 +4147,7 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
     if not cmd:
         return _estado()
     if not herdado.get("ja_junto"):     # the variant below already arrives pre-processed and joined
-        cmd = _pre(cmd)             # comment out + ANSI-C decoded, outside a heredoc body
+        cmd = _pre(cmd)             # comments stripped + ANSI-C decoded, outside a heredoc body
         # backslash + LF joins only with an odd run of backslashes (not escaped) — and NOT in the body of a
         # quoted heredoc, which the shell reads raw: `cat <<\x27EOF\x27<LF>foo\<LF>EOF` became `fooEOF` and the push
         # after the EOF vanished into the body
@@ -4163,7 +4163,7 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
             _npr = len(PR_LIBERADO)
             principal(tool, _cq, cwd, prof, dict(herdado, ja_junto=True))
             del PR_LIBERADO[_npr:]      # the SAME PR read another way: does not count as a second one
-            #                             (PR_VISTO stays: if only this reading saw the PR, it consumes it)
+            #                             (PR_VISTO stays: if only this reading saw the PR, that PR consumes the sentinel)
     cmd = _norm_eqsubst(cmd)        # zsh =(...) process-subst -> <(...) (same sink); spares arr=(...)
     _hd = _heredoc_interp_sensivel(cmd)
     if _hd:
@@ -4602,11 +4602,11 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
                 break
             if nm in ("for", "select", "foreach") and k + 2 < len(t) and t[k + 2] == "in" \
                     and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", t[k + 1]):
-                # `for f in *.md`: f is worth the WORDS of the list (their glob stays visible to _glob_cru);
+                # `for f in *.md`: f takes the WORDS of the list (their glob stays visible to _glob_cru);
                 # without this `for f in *.md; do sed -i .. "$f"; done && git push` was denied for unknown $f
                 _fw = [w for w in t[k + 3:] if w not in ("do", ";")]
                 _fdin = any(SUBST in w or "$" in w or _BT in w for w in _fw)
-                # several words: `for X in x git; do $X push ..` runs `git push` on the 2nd turn -> guards
+                # several words: `for X in x git; do $X push ..` runs `git push` on the 2nd turn -> keeps
                 # ALL of them (the join by space made the head worth only the 1st, lv7 round 3)
                 _fv = None if _fdin else (_fw[0] if len(_fw) == 1 else _FOR + _FOR.join(_fw) if _fw else "")
                 vars_linha[t[k + 1]] = _fv
@@ -4692,7 +4692,7 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
             # `set -a`). Nobody knows -> "maybe"; a later `export X` makes it certain.
             if _cita_git_fora_env(t, prefixo=True):
                 # value with `.git` saved for later (`P=\x27tee .git/HEAD\x27; PAGER=$P bat ..`):
-                # who reads the var the gate does not know -> same rule as the mention in a non-git command (block 0).
+                # the gate does not know who reads the var -> same rule as the mention in a non-git command (block 0).
                 # export/declare get here too: PAGER with a dynamic exported value counts the same
                 push_mut = branch_mut = True
             for var, val in ambiente.items():
@@ -4735,7 +4735,7 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
             else:
                 dir_atual, dir_incerto = _ndc, dir_incerto and not _envmod["C"].startswith("/")
         for var, val in ambiente.items():
-            # prefix is worth for the command; _seg returns the previous value afterwards. In a special builtin
+            # prefix applies to the command; _seg restores the previous value afterwards. In a special builtin
             # (`GIT_DIR=F eval \x27git push\x27`) the shell may not even pass the var along: "maybe" already here
             _so_cmd(var, _talvez(var, val) if _esp else val)
         if _lookup:
@@ -4820,7 +4820,7 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
                  "Escreva o comando literal.")
         _hsub = _subscrito_opaco(_head)
         if "$" in _hsub and SUBST not in _hsub and _BT not in _hsub:
-            # environment var in the head: the value is the operator, but empty it disappears (`$X git p origin master`,
+            # environment var in the head: the value belongs to the operator, but empty it disappears (`$X git p origin master`,
             # `g${X}it p`) and the literal default becomes the name (`${X:-git} p`). Judges these readings too
             for _lt in _leituras_env(_hsub, vars_linha):
                 if _lt.split() or t[k + 1:]:
@@ -4894,7 +4894,7 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
         cabeca, args = nome(t[k]), t[k + 1:]
         _cab_cru = t[k]      # the path as written: `./pr.py` is read by block 1b
         if "--arm" in args and any(nome(a) == "pr-gate.sh" for a in t[k:]):
-            REARME.append(dir_atual)   # `bash .../pr-gate.sh --arm` or the script directly; decides the end
+            REARME.append(dir_atual)   # `bash .../pr-gate.sh --arm` or the script directly; the end decides
         _mgx = re.fullmatch(r"git-([a-z0-9][a-z0-9-]*)", cabeca)
         if _mgx:
             # `$(git --exec-path)/git-push origin master` is git push itself (git runs git-<sub>)
@@ -5048,7 +5048,7 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
             # head in SHELLS catches literal bash/sh; _eh_shell_head(t[k]) catches the shell coming from
             # param-expansion ($SHELL/${SHELL##*/}/${(f)SHELL}) AFTER wrappers/assignments already consumed
             # in this loop -> env $SHELL -c, command $SHELL -c, X=1 $SHELL -c (round 17 item 9/item 10/item 11).
-            # redirect BEFORE the head is worth the same as the one after: `<<<"git push origin master" bash`,
+            # redirect BEFORE the head counts the same as the one after: `<<<"git push origin master" bash`,
             # `<<EOF bash`, `0<<<.. env bash`, `< <(..) bash` (the prefix loop skipped the redirect and the
             # args had nothing)
             _rargs, _ip = [], 0
@@ -5512,7 +5512,7 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
                     dir_git, git_base_inc = novo, False
             git_config_env = git_config_env or cfg_env_flag
             # command carrier injected by -c/env IN THIS git: applies to ANY verb (not only push),
-            # because the external command runs during the not-safe verb itself and carries a push with it.
+            # because the external command runs during the otherwise-safe verb itself and carries a push with it.
             carrier_env = ""
             for _v in (set(env_linha) | set(ambiente)):
                 if _v in CARRIER_ENV and not val_booleano(ambiente.get(_v, env_linha.get(_v, ""))):
@@ -5639,7 +5639,7 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
             forca = any(re.fullmatch(r"--force(-with-lease)?(=.*)?", a) or re.fullmatch(r"-[vqnfdu46]*f[vqnfdu46]*", a)
                         for a in resto)
             # `--dry-run` is NOT an exception: `git push --dry-run origin master` -> deny is the operator
-            # probe that the guard loaded (10-roteiro-operador.md, step 5).
+            # probe showing that the guard loaded (step 5 of the operator checklist).
             livres = operandos_push(resto)
             com_repo = any(a.startswith("--repo=") for a in resto)
             repo_flag = ""
@@ -5686,7 +5686,7 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
             apaga = any(a == "--delete" or re.fullmatch(r"-[vqnfdu46]*d[vqnfdu46]*", a) for a in resto) \
                 or any(r.startswith(":") for r in refs)
             forca = forca or any(r.startswith("+") for r in refs)
-            # refspec: `+ref` is force, `src:dst` counts the destination, `refs/heads/x`/`heads/x` == `x`,
+            # refspec: `+ref` is force, for `src:dst` the destination counts, `refs/heads/x`/`heads/x` == `x`,
             # `HEAD`/`@` is the current branch. `heads/master` (one short level) DWIMs to refs/heads/master.
             alvos = [re.sub(r"^(refs/)?heads/", "", r.split(":")[-1].lstrip("+")) for r in refs]
             alvos = [branch_atual(dir_git) if b in ("HEAD", "@") else b for b in alvos]

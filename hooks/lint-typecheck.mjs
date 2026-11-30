@@ -36,12 +36,12 @@
  *    is not fixed with Edit, but with `tsc -b`
  *  - tsbuildinfo, queue and lock in <tmpdir>/auc-hooks-<uid> (0700, does not dirty the repo); lock per
  *    project. Unusable dir (from another user, symlink) turns off only queue/lock/tsc: lint runs without a lock
- *    and the .ts that missed the queue becomes a PostToolUse note — Stop never sees the edit, only it knows
+ *    and the .ts that missed the queue becomes a PostToolUse note — Stop never sees the edit, only PostToolUse knows of it
  *
  * Nothing in the queue is lost (lv7 T1 2026-10-05): a project that Stop could not check (lock from another
  * session, budget spent on another project, cold tsc above the budget) goes back to the queue and is checked on the
- * next Stop. A Stop killed midway (Esc, kill) leaves the taken queue behind and the next Stop of the session
- * adopts it. A cold tsc above the budget does not start from zero every turn: a tsc goes out in the background
+ * next Stop. A Stop killed midway (Esc, kill) leaves the claimed queue behind and the next Stop of the session
+ * adopts it. A cold tsc above the budget does not start from zero every turn: a tsc is started in the background
  * with no timeout that finishes and writes the tsbuildinfo, and the user is warned once. A project that only runs
  * without --incremental (TS5xxx that cites the flag) has no cache to warm: above the budget it is left out of Stop
  * for 30 min, with a warning, instead of blowing the budget every turn.
@@ -102,7 +102,7 @@ const LINT_BUDGET_MS = 5_000;
 // override only for tests (the suite does not wait 60s to exercise the timeout)
 const STOP_BUDGET_MS = Number(process.env.AUC_TSC_BUDGET_MS) || 60_000;
 const LOCK_WAIT_MS = 10_000;
-const SHOWCONFIG_MS = 5_000; // `tsc --showConfig` of a solution ref: does not check types, ~0,3s in the sandbox
+const SHOWCONFIG_MS = 5_000; // `tsc --showConfig` of a solution ref: does not check types, ~0.3s in the sandbox
 const LOCK_MAX_MS = 30 * 60 * 1000; // owner alive for longer than this: recycled pid or hung tsc
 const LOCK_VAZIO_MS = 2_000; // empty lock = created (wx) and the pid was not written yet
 const LENTO_MS = 30 * 60 * 1000;
@@ -290,8 +290,8 @@ function globParaRegex(glob) {
 /**
  * Prefix -> absolute path(s). Read(...) rule of permissions: `//` absolute, `/` relative to the
  * settings (deny also covers the project root: the CC doc has said both things). sandbox.filesystem:
- * `/` absolute. `~/` holds for $HOME and for the real home of the account (a changed HOME does not open
- * the floor). No prefix is relative to the project in CC: deny becomes "anywhere" (stricter); allow stays in the settings dir.
+ * `/` absolute. `~/` holds for $HOME and for the real home of the account (a changed HOME does not open the floor).
+ * Without a prefix it is relative to the project in CC: deny becomes "anywhere" (stricter); allow stays in the settings dir.
  */
 function absolutos(glob, { configDir, raizes, casas, permissao = false, deny = false }) {
   if (glob.startsWith('//')) return [glob.slice(1)];
@@ -385,7 +385,7 @@ function perfil(sbx, root) {
     // stat of a directory (not readdir) so realpath crosses a denied region, as in srt
     '(allow file-read-metadata (vnode-type DIRECTORY))',
     `(allow file-write* (literal "/dev/null")${sbx ? ` (subpath ${JSON.stringify(sbx)})` : ''})`,
-    // the sbx itself does not: deleted and recreated as a symlink, it would become a write outside it (see sbxDe)
+    // not the sbx itself: deleted and recreated as a symlink, it would become a write outside it (see sbxDe)
     ...(sbx ? [`(deny file-write* (literal ${JSON.stringify(sbx)}))`] : []),
     '(deny process-info*)', // last on purpose: see PERFIL_BASE
   ].join('\n');
@@ -455,7 +455,7 @@ function run(bin, args, cwd, timeout, sbx) {
 
 /**
  * Output of eslint --format=json (stdout+stderr of the run) -> { diag, motivo }.
- * The JSON is a single line (console.log): finding line by line to survive a Node/plugin warning
+ * The JSON is a single line (console.log): found line by line to survive a Node/plugin warning
  * on stderr. diag comes out in the format of the old unix (file:line:col: msg [Error|Warning/rule]), error before
  * warning so the cut at 15 does not hide an error. motivo = 1st useful line of the rest (cause of a crash);
  * with none, the failure of the run (exit code, signal, errno).
@@ -663,7 +663,7 @@ function avisa(...notas) {
 // ---------------------------------------------------------------- Stop
 
 /**
- * Consumes the session queue: atomic rename, so a concurrent append lands in the NEW queue. The taking
+ * Consumes the session queue: atomic rename, so a concurrent append lands in the NEW queue. The claimed file
  * (`fila-<sessao>.jsonl.<pid>`) is only deleted at the end of Stop, by the caller: a Stop killed midway (Esc,
  * kill) leaves it behind and the next Stop of the session adopts the one with a dead owner. Before, it vanished
  * right after the read and the edit was lost silently — FILA_STALE_MS only cleans a file, never returns an edit.
@@ -858,7 +858,7 @@ function projetosDoTurno(root, tsconfig, rels) {
     const doCfg = [...faltam].filter((rel) => inclui.has(resolve(root, rel)));
     if (doCfg.length) grupos.set(cfg, new Set(doCfg));
     for (const rel of doCfg) faltam.delete(rel);
-    // refs of this one not yet seen come right after it, before the missing siblings (depth-first search)
+    // refs of this one not yet seen come right after it, before the remaining siblings (depth-first search)
     const novas = refsDe(cfg, r.json).filter((c) => !vistas.has(c));
     for (const c of novas) vistas.add(c);
     fila.unshift(...novas);
@@ -969,8 +969,8 @@ function typecheck(root, config, rels, principal = true) {
   const semBuild = (l) => /error TS6305\b/.test(l);
   const erros = linhas.filter((l) => noTurno(l) && !semBuild(l));
   const imports = linhas.filter((l) => noTurno(l) && semBuild(l)).length;
-  // tsc skips the semantic check of ALL files with a global or config error (no location, or in the
-  // tsconfig: TS2688, TS18003, TS5102) or with a syntax error in any file. Outside the turn, the files
+  // tsc skips the semantic check of ALL files when there is a global or config error (no location, or in the
+  // tsconfig: TS2688, TS18003, TS5102) or a syntax error in any file. With the error outside the turn, the files
   // of the turn were not checked, even with no error in them (in the turn, the error itself already blocks).
   const pulou = linhas.find((l) => {
     if (!/error TS\d+/.test(l)) return false;
@@ -993,7 +993,7 @@ function stop(input) {
   limpaFilasVelhas();
   const code = checaTurno(input, porRaiz);
   // only at the end: what was not checked already went back to the queue and the result already went to stdout.
-  // An exception in checaTurno skips this on purpose: the taking stays and the next Stop adopts it.
+  // An exception in checaTurno skips this on purpose: the claimed file stays and the next Stop adopts it.
   for (const t of tomadas) {
     try {
       unlinkSync(t);

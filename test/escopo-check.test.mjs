@@ -2,13 +2,13 @@
  * Regression test for `scripts/escopo-check.mjs` — mandatory reading chain (D9).
  *
  * The defect that motivated it: the budget measured the SIZE of CLAUDE.md and did not see
- * the READING CHAIN. A real repo had the smallest CLAUDE.md of the house (1.513B ≈ 688
+ * the READING CHAIN. A real repo had the smallest CLAUDE.md of the house (1,513B ≈ 688
  * tokens) and cost ≈8.9k tokens per session as measured by this check (~8.3k by
  * /context), because the file itself opened with
  * "## Ordem de leitura obrigatória" and ordered reading 8 others. It passed the check
  * while paying 12× the measured amount.
  *
- * Two classes of bug that these tests hold:
+ * Two classes of bug that these tests catch:
  *  - BLINDNESS: direct chain, transitive chain, cycle and nonexistent path not seen.
  *  - FALSE POSITIVE: on-demand pointer (`docs/` pointed to, which is what the Contract
  *    WANTS), conditional reading ("antes de mexer em routing") and task-selection glob
@@ -789,7 +789,7 @@ describe('escopo:check — linha de roteamento fora de forma não derruba o port
       [...j.avisos, ...j.problemas].some((a) => a.regra === 'R9-roteamento' && /^1 linha\(s\)/.test(a.msg)),
       'a linha fora de forma tem que ser CONTADA, não descartada em silêncio',
     );
-    // the good execution stays in the denominator: 1/1 MECÂNICA in TOPO > ceiling, and in strict it fails
+    // the good execution stays in the denominator: 1/1 MECÂNICA em TOPO > ceiling, and in strict it fails
     assert.equal(r.exit, 1);
     assert.ok(j.problemas.some((p) => /KPI 3.*100\.0%.*\(1\/1\)/.test(p.msg)));
   });

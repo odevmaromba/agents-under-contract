@@ -3,7 +3,7 @@
  *
  * The hook injects the Router Protocol at the top of the context — but only on a prompt with
  * work intent. The two ways to fail:
- *  - injecting on everything: every "hi" starts to cost the whole directive, in every
+ *  - injecting on everything: every "oi" starts to cost the whole directive, in every
  *    session on every machine;
  *  - injecting broken JSON: Claude Code receives garbage in place of the context.
  */
