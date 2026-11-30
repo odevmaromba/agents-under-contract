@@ -1,0 +1,35 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|mcp__lean.ctx__(ctx_shell|shell|ctx_call|ctx_execute))$",
+        "hooks": [{ "type": "command", "command": "bash \"$HOME/.claude/hooks/pr-gate.sh\"", "timeout": 5 }]
+      },
+      {
+        "matcher": "mcp__github__create_pull_request",
+        "hooks": [{ "type": "command", "command": "bash \"$HOME/.claude/hooks/pr-gate.sh\"", "timeout": 5 }]
+      },
+      {
+        "matcher": "^(Bash|Edit|Write|MultiEdit|mcp__lean.ctx__(ctx_shell|shell|ctx_call|ctx_execute))$",
+        "hooks": [{ "type": "command", "command": "node \"$HOME/.claude/hooks/fs-guard.mjs\"", "timeout": 5 }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [{ "type": "command", "command": "node \"$HOME/.claude/hooks/lint-typecheck.mjs\"", "timeout": 15 }]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": ".*",
+        "hooks": [{ "type": "command", "command": "node \"$HOME/.claude/hooks/lint-typecheck.mjs\" --stop", "timeout": 90 }]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{ "type": "command", "command": "bash \"$HOME/.claude/hooks/router-inject.sh\"", "timeout": 5 }]
+      }
+    ]
+  }
+}

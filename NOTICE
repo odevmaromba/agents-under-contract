@@ -1,0 +1,9 @@
+agents-under-contract
+Copyright 2026 Mayson D'Lucas
+
+This product includes software derived from @anthropic-ai/sandbox-runtime 0.0.78
+(https://github.com/anthropics/sandbox-runtime), Copyright 2025 Anthropic,
+licensed under the Apache License, Version 2.0.
+
+The derived part is the base sandbox profile in hooks/lint-typecheck.mjs. It was
+changed. The changes are listed in the comment next to it in that file.

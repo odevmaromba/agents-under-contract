@@ -1,0 +1,16 @@
+{
+  "name": "agents-under-contract",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reference implementation of the \"Agents under contract\" method: deny-only gates for coding agents, a context budget validator, and the tests that cover them.",
+  "author": "Mayson D'Lucas",
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node --test 'test/**/*.test.mjs'",
+    "escopo:check": "node scripts/escopo-check.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
