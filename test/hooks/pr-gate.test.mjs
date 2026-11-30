@@ -1,20 +1,20 @@
 /**
- * Regressão do hook `hooks/pr-gate.sh` (PreToolUse).
+ * Regression suite for the hook `hooks/pr-gate.sh` (PreToolUse).
  *
- * O gate protege o fluxo de PR (lv7) e o push direto em main. Duas classes de
- * bug, as duas já vistas ao vivo:
- *  - FALSO POSITIVO: regra casando substring onde devia casar comando — `jq
- *    '.key'` disparando o guard de segredo, `git commit -m "... gh pr create
- *    ..."` disparando o gate de PR, `cd /outro/repo && git push` negado porque
- *    a SESSÃO estava em master (D1). Guard que bloqueia trabalho legítimo é
- *    desligado pelo operador, e aí não guarda nada.
+ * The gate protects the PR flow (lv7) and direct push to main. Two classes of
+ * bug, both already seen live:
+ *  - FALSE POSITIVE: rule matching a substring where it should match a command — `jq
+ *    '.key'` triggering the secret guard, `git commit -m "... gh pr create
+ *    ..."` triggering the PR gate, `cd /outro/repo && git push` denied because
+ *    the SESSION was on master (D1). A guard that blocks legitimate work is
+ *    turned off by the operator, and then it guards nothing.
  *  - BYPASS: `git 'push' origin master`, `/usr/local/bin/gh pr create`,
  *    `bash -c "gh pr create"`, `python3 -c "print(open('.env').read())"` —
- *    todos passavam batido antes da tokenização (revisão lv7 2026-08-18) — e o
- *    sentinel do lv7 como booleano global, que liberava PR no repo B com review
- *    feito no repo A (D8).
+ *    all slipped through before tokenization (lv7 review 2026-08-18) — and the
+ *    lv7 sentinel as a global boolean, which let a PR through in repo B with a review
+ *    done in repo A (D8).
  *
- * Roda o processo real com `bash`, que é como o `settings.json` o chama.
+ * Runs the real process with `bash`, which is how `settings.json` calls it.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -42,21 +42,21 @@ const FONTE = readFileSync(HOOK_REAL, 'utf8');
 const LINHA_SENTINEL = 'SENTINEL_DIR = "/tmp/auc-review-ok.d"';
 
 /**
- * O sentinel REAL (/tmp/auc-review-ok.d/, um arquivo por repo+branch) é o lv7 armado das sessões vivas. A suíte o apagava e sobrescrevia
- * a cada caso: com `npm test` rodando em outra sessão, o sentinel legítimo de um PR sumia em segundos
- * (2026-10-05, duas vezes). A suíte roda uma CÓPIA do hook idêntica exceto pelo path do sentinel, que
- * mora num mkdtemp deste processo. Sem override por env no hook: o gate não ganha caminho de código que
- * só existe pra teste — e isolar HOME/TMPDIR não adianta, o path é absoluto.
+ * The REAL sentinel (/tmp/auc-review-ok.d/, one file per repo+branch) is the armed lv7 of the live sessions. The suite deleted and overwrote it
+ * on every case: with `npm test` running in another session, the legitimate sentinel of a PR vanished within seconds
+ * (2026-10-05, twice). The suite runs a COPY of the hook identical except for the sentinel path, which
+ * lives in a mkdtemp of this process. No env override in the hook: the gate does not get a code path that
+ * only exists for tests — and isolating HOME/TMPDIR does not help, the path is absolute.
  */
-// antes do mkdtemp: assert que estoura no topo do arquivo não roda o after() e deixaria o dir para trás
+// before mkdtemp: an assert that blows up at the top of the file does not run after() and would leave the dir behind
 assert.equal(FONTE.split(LINHA_SENTINEL).length, 2, 'o hook tem que declarar o sentinel exatamente uma vez');
-// o path vai literal dentro de "..." python dentro de '...' bash: só caractere que não precisa de escape
+// the path goes literal inside "..." python inside '...' bash: only characters that need no escape
 assert.match(tmpdir(), /^[\w./-]+$/, `tmpdir com caractere que quebraria a cópia: ${tmpdir()}`);
 const SANDBOX = mkdtempSync(join(tmpdir(), 'pr-gate-sentinel-'));
 after(() => rmSync(SANDBOX, { recursive: true, force: true }));
 const SENTINEL_DIR = join(SANDBOX, 'auc-review-ok.d');
 
-/** Grava uma variante do hook (só o path do sentinel trocado, mais `troca` opcional) e devolve o path. */
+/** Writes a variant of the hook (only the sentinel path swapped, plus optional `troca`) and returns the path. */
 function variante(nome, troca = (src) => src) {
   const src = troca(FONTE.replace(LINHA_SENTINEL, `SENTINEL_DIR = "${SENTINEL_DIR}"`));
   assert.notEqual(src, FONTE);
@@ -65,11 +65,11 @@ function variante(nome, troca = (src) => src) {
   return p;
 }
 const HOOK = variante('pr-gate.sh');
-const ENV = `.${'env'}`; // partido: o próprio guard bloquearia editar este arquivo
+const ENV = `.${'env'}`; // split up: the guard itself would block editing this file
 
 function roda(payload) {
   const out = execFileSync('bash', [HOOK], { input: JSON.stringify(payload), encoding: 'utf8' });
-  // saída vazia = hook sem decisão (segue o fluxo normal de permissão); aqui conta como "não negou"
+  // empty output = hook without a decision (follows the normal permission flow); here it counts as "did not deny"
   if (!out.trim()) return { decision: 'allow', reason: '' };
   const parsed = JSON.parse(out);
   return {
@@ -78,23 +78,23 @@ function roda(payload) {
   };
 }
 
-/** O sentinel do lv7 é one-shot: garante ausente (e sem registro de reemissão) pra medir a decisão do gate. */
+/** The lv7 sentinel is one-shot: ensures it is absent (and with no re-issue record) to measure the gate decision. */
 function limpaSentinel() {
   rmSync(SENTINEL_DIR, { recursive: true, force: true });
 }
 
-/** Sentinels armados no sandbox (o `.usado` é o registro da reemissão, não arma nada). */
+/** Sentinels armed in the sandbox (the `.usado` is the re-issue record, it arms nothing). */
 const armados = () => (existsSync(SENTINEL_DIR) ? readdirSync(SENTINEL_DIR).filter((f) => !f.endsWith('.usado')) : []);
 const temSentinel = () => armados().length > 0;
 
-/** Path do sentinel de um repo+branch, como o hook calcula: sha256(raiz|ramo)[:24] dentro do dir. */
+/** Sentinel path of a repo+branch, as the hook computes it: sha256(raiz|ramo)[:24] inside the dir. */
 function sentinelDe(repo) {
   const g = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' }).trim();
   const chave = createHash('sha256').update(`${g('rev-parse', '--show-toplevel')}|${g('symbolic-ref', '--short', 'HEAD')}`);
   return join(SENTINEL_DIR, chave.digest('hex').slice(0, 24));
 }
 
-/** Dir do sandbox como o `--arm` o cria (0700), pra plantar sentinel na mão. */
+/** Sandbox dir as `--arm` creates it (0700), to plant a sentinel by hand. */
 function dirSentinel() {
   mkdirSync(SENTINEL_DIR, { recursive: true, mode: 0o700 });
   chmodSync(SENTINEL_DIR, 0o700);
@@ -105,7 +105,7 @@ function bash(command, cwd = process.cwd()) {
   return roda({ tool_name: 'Bash', tool_input: { command }, cwd });
 }
 
-// --- fixtures: repos de verdade, porque o hook resolve branch/diff com git ---
+// --- fixtures: real repos, because the hook resolves branch/diff with git ---
 const BASE = mkdtempSync(join(tmpdir(), 'pr-gate-'));
 after(() => rmSync(BASE, { recursive: true, force: true }));
 
@@ -121,8 +121,8 @@ function criaRepo(nome, branch) {
   return dir;
 }
 
-// throw no topo antes do 1º describe não roda nenhum after(): git que falha aqui (config ou hook global
-// quebrado) deixaria SANDBOX e BASE no tmpdir
+// throw at the top before the 1st describe runs no after(): a git that fails here (broken config
+// or global hook) would leave SANDBOX and BASE in the tmpdir
 const [REPO_MASTER, REPO_FEAT, REPO_ESPACO] = (() => {
   try {
     return [
@@ -137,9 +137,9 @@ const [REPO_MASTER, REPO_FEAT, REPO_ESPACO] = (() => {
 })();
 
 /**
- * O gate lê os aliases do gh do config.yml (GH_CONFIG_DIR > XDG_CONFIG_HOME/gh > ~/.config/gh). A suíte
- * fixa um GH_CONFIG_DIR com o que o gh grava por padrão (`co: pr checkout`): o config.yml de quem roda
- * (ou a falta dele no CI) não muda resultado. Todo hook da suíte herda o process.env.
+ * The gate reads the gh aliases from config.yml (GH_CONFIG_DIR > XDG_CONFIG_HOME/gh > ~/.config/gh). The suite
+ * pins a GH_CONFIG_DIR with what gh writes by default (`co: pr checkout`): the config.yml of whoever runs it
+ * (or the lack of it in CI) does not change the result. Every hook in the suite inherits process.env.
  */
 const GH_PADRAO = join(BASE, 'gh-padrao');
 mkdirSync(GH_PADRAO);
@@ -147,9 +147,9 @@ writeFileSync(join(GH_PADRAO, 'config.yml'), 'version: 1\naliases:\n    co: pr c
 process.env.GH_CONFIG_DIR = GH_PADRAO;
 
 /**
- * Arma o gate do jeito que o usuário arma na vida real, depois do review de
- * segurança: `bash hooks/pr-gate.sh --arm` de dentro do repo revisado. O `touch`
- * não serve mais — ver a suíte "sentinel vazio" abaixo.
+ * Arms the gate the way the user arms it in real life, after the security
+ * review: `bash hooks/pr-gate.sh --arm` from inside the reviewed repo. The `touch`
+ * no longer works — see the suite "sentinel vazio" below.
  */
 function arma(repo) {
   limpaSentinel();
@@ -188,8 +188,8 @@ describe('pr-gate — gate de PR', () => {
   });
 
   it('não dispara com o comando citado dentro de heredoc literal (regressão)', () => {
-    // `<<'EOF'` não expande nada — é documentação, não comando. Sem esta isenção,
-    // escrever o próprio ledger desta operação era bloqueado pelo gate.
+    // `<<'EOF'` expands nothing — it is documentation, not a command. Without this exemption,
+    // writing the ledger of this very operation was blocked by the gate.
     const doc = "cat <<'EOF' > nota.md\n| `gh pr create` passava batido |\n| `git push origin master` |\nEOF";
     assert.equal(bash(doc).decision, 'allow');
   });
@@ -233,9 +233,9 @@ describe('pr-gate — gate de PR', () => {
   });
 
   it('sentinel que é fifo nega na hora, sem esperar o orçamento de tempo', () => {
-    // open(O_RDONLY) num fifo espera um escritor: sem O_NONBLOCK o deny só saía pelo orçamento de 3.5 s,
-    // com o motivo errado. spawnSync com timeout, não `roda()`: uma regressão sem orçamento travaria a
-    // suíte. O motivo do deny separa o fix do corte por orçamento.
+    // open(O_RDONLY) on a fifo waits for a writer: without O_NONBLOCK the deny only came out through the 3.5 s budget,
+    // with the wrong reason. spawnSync with timeout, not `roda()`: a regression without a budget would hang the
+    // suite. The deny reason separates the fix from the budget cut.
     limpaSentinel();
     dirSentinel();
     const SENTINEL = sentinelDe(REPO_FEAT);
@@ -251,8 +251,8 @@ describe('pr-gate — gate de PR', () => {
       assert.match(saida.permissionDecisionReason, /lv7 review nao rodou/);
       assert.ok(Date.now() - t0 < 3000, `deny tem que sair antes do orçamento (${Date.now() - t0} ms)`);
 
-      // `--arm` (cópia do hook com o sentinel do sandbox) roda fora do orçamento: open(O_WRONLY) num fifo
-      // sem leitor travava quem arma
+      // `--arm` (copy of the hook with the sandbox sentinel) runs outside the budget: open(O_WRONLY) on a fifo
+      // with no reader hung whoever arms
       const a = spawnSync('bash', [HOOK, '--arm'], { cwd: REPO_FEAT, encoding: 'utf8', timeout: 10_000 });
       assert.equal(a.error, undefined, '--arm travou abrindo o fifo');
       assert.equal(a.status, 1);
@@ -264,8 +264,8 @@ describe('pr-gate — gate de PR', () => {
   });
 
   it('fifo que já segura o token válido no buffer também nega (o S_ISREG é a barreira, não o O_NONBLOCK)', () => {
-    // com O_NONBLOCK um fifo com escritor lê na hora: sem o fstat S_ISREG o token do buffer abriria o gate.
-    // Um processo só cria o fifo, segura o fd O_RDWR com o token e chama o hook (sem escritor solto).
+    // with O_NONBLOCK a fifo with a writer reads right away: without the fstat S_ISREG the buffer token would open the gate.
+    // One process alone creates the fifo, holds the O_RDWR fd with the token and calls the hook (no loose writer).
     arma(REPO_FEAT);
     const SENTINEL = sentinelDe(REPO_FEAT);
     const token = readFileSync(SENTINEL, 'utf8');
@@ -300,7 +300,7 @@ describe('pr-gate — sentinel do lv7 amarrado ao trabalho revisado (D8)', () =>
     arma(REPO_FEAT);
     const r = criaPr(REPO_MASTER);
     assert.equal(r.decision, 'deny');
-    // D9: cada repo+branch lê o próprio arquivo; o do repo A nem é consultado no B
+    // D9: each repo+branch reads its own file; the one of repo A is not even consulted in B
     assert.match(r.reason, /lv7 review nao rodou para repo-master@master/);
     assert.equal(temSentinel(), true, 'deny não pode queimar o sentinel do repo certo');
   });
@@ -323,10 +323,10 @@ describe('pr-gate — sentinel do lv7 amarrado ao trabalho revisado (D8)', () =>
   });
 
   it('BYPASS: `touch` do sentinel não arma nada, nem deixa resíduo', () => {
-    // O review de segurança derrubou o desenho com carimbo: o hook gravava o
-    // contexto ao ANALISAR o touch em PreToolUse, ou seja antes da aprovação do
-    // usuário — com um sentinel vazio esquecido, um touch NEGADO abria PR de diff
-    // nunca revisado. Hoje o hook não escreve nada em PreToolUse.
+    // The security review brought down the stamp design: the hook wrote the
+    // context when ANALYZING the touch in PreToolUse, that is, before the approval of the
+    // user — with a forgotten empty sentinel, a DENIED touch opened a PR of a diff
+    // never reviewed. Today the hook writes nothing in PreToolUse.
     limpaSentinel();
     roda({ tool_name: 'Bash', tool_input: { command: `touch ${sentinelDe(REPO_FEAT)}` }, cwd: REPO_FEAT });
     assert.equal(existsSync(SENTINEL_DIR), false, 'PreToolUse não pode gravar nada no dir dos sentinels');
@@ -337,7 +337,7 @@ describe('pr-gate — sentinel do lv7 amarrado ao trabalho revisado (D8)', () =>
 
   it('BYPASS: PR fora de repo git não é liberado por sentinel nenhum', () => {
     arma(REPO_FEAT);
-    // BASE não é repo: sem contexto, o sentinel voltaria a ser booleano global.
+    // BASE is not a repo: without context, the sentinel would go back to being a global boolean.
     assert.equal(criaPr(BASE).decision, 'deny');
   });
 
@@ -364,8 +364,8 @@ describe('pr-gate — sentinel do lv7 amarrado ao trabalho revisado (D8)', () =>
   });
 
   it('payload torto ou vazio NEGA, não libera (fail-closed)', () => {
-    // RC=1 no contrato de hooks é "erro não-bloqueante": a tool call segue como se
-    // o hook não tivesse rodado. Um traceback aqui era liberar.
+    // RC=1 in the hooks contract is a "non-blocking error": the tool call goes on as if
+    // the hook had not run. A traceback here was a let-through.
     for (const bruto of ['', '{', '{"tool_input":"string"}', 'null']) {
       const r = spawnSync('bash', [HOOK], { input: bruto, encoding: 'utf8' });
       assert.equal(r.status, 0, `RC deve ser 0 com decisão explícita: ${bruto}`);
@@ -377,12 +377,12 @@ describe('pr-gate — sentinel do lv7 amarrado ao trabalho revisado (D8)', () =>
 });
 
 /**
- * D9 (2026-11-20): com 9 sessões em worktrees paralelas do mesmo repo, o sentinel global era sobrescrito
- * pelo `--arm` da vizinha («Sentinel do lv7 e de OUTRO trabalho»). Agora é um arquivo por repo+branch
- * (sha256(raiz|ramo)[:24] em /tmp/auc-review-ok.d, dir 0700 nosso). E o rtk-rewrite, que roda em paralelo
- * ao gate, reescreve `gh pr create` -> `rtk gh pr create`: o app recusa a chamada reescrita e manda
- * reemitir, mas o gate já tinha consumido o sentinel. A reemissão da MESMA chamada, com o MESMO token,
- * em até GRACA_S, passa uma vez.
+ * D9 (2026-11-20): with 9 sessions in parallel worktrees of the same repo, the global sentinel was overwritten
+ * by the `--arm` of the neighbor («Sentinel do lv7 e de OUTRO trabalho»). Now it is one file per repo+branch
+ * (sha256(raiz|ramo)[:24] in /tmp/auc-review-ok.d, dir 0700 ours). And the rtk-rewrite, which runs in parallel
+ * to the gate, rewrites `gh pr create` -> `rtk gh pr create`: the app refuses the rewritten call and tells it to
+ * be re-issued, but the gate had already consumed the sentinel. The re-issue of the SAME call, with the SAME token,
+ * within GRACA_S, passes once.
  */
 describe('pr-gate — sentinel por repo+branch e reemissão (D9)', () => {
   const WT_BASE = join(BASE, 'wt-base');
@@ -398,7 +398,7 @@ describe('pr-gate — sentinel por repo+branch e reemissão (D9)', () => {
   g(WT_BASE, 'worktree', 'add', '-q', '-b', 'feat/fd3', WT_A);
   g(WT_BASE, 'worktree', 'add', '-q', '-b', 'feat/fd9', WT_B);
 
-  /** `--arm` SEM limpar o dir: duas sessões armadas ao mesmo tempo */
+  /** `--arm` WITHOUT clearing the dir: two sessions armed at the same time */
   const armaJunto = (repo) => {
     const r = spawnSync('bash', [HOOK, '--arm'], { cwd: repo, encoding: 'utf8' });
     assert.equal(r.status, 0, `--arm falhou: ${r.stderr}`);
@@ -432,7 +432,7 @@ describe('pr-gate — sentinel por repo+branch e reemissão (D9)', () => {
     assert.equal(r.decision, 'deny');
     assert.match(r.reason, /lv7 review nao rodou para wt-b@feat\/fd9/);
     assert.equal(existsSync(sentinelDe(WT_A)), true);
-    // o token da A copiado pro arquivo da B continua sendo da A: casamento exato do token inteiro
+    // the token of A copied to the file of B is still A: exact match of the whole token
     writeFileSync(sentinelDe(WT_B), readFileSync(sentinelDe(WT_A), 'utf8'));
     const r2 = criaPr(WT_B);
     assert.equal(r2.decision, 'deny');
@@ -454,7 +454,7 @@ describe('pr-gate — sentinel por repo+branch e reemissão (D9)', () => {
     armaJunto(WT_A);
     assert.equal(criaPr(WT_A, 'gh pr create --fill --base master').decision, 'allow');
     assert.equal(existsSync(usado(WT_A)), true, 'consumo grava o registro da reemissão');
-    // o app recusou a chamada reescrita pelo rtk; a reemissão chega já reescrita
+    // the app refused the call rewritten by rtk; the re-issue arrives already rewritten
     assert.equal(criaPr(WT_A, 'rtk gh pr create --fill --base master').decision, 'allow');
     assert.equal(existsSync(usado(WT_A)), false, 'a reemissão também é one-shot');
     const r = criaPr(WT_A, 'rtk gh pr create --fill --base master');
@@ -475,8 +475,8 @@ describe('pr-gate — sentinel por repo+branch e reemissão (D9)', () => {
     armaJunto(WT_A);
     assert.equal(criaPr(WT_A, 'gh pr create --fill --base master').decision, 'allow');
     for (const cmd of [
-      'gh pr create --fill --base master', // a MESMA chamada repetida: o app não recusou nada, ela rodou
-      'gh  pr create --fill --base master', // só espaço diferente
+      'gh pr create --fill --base master', // the SAME call repeated: the app did not refuse anything, it ran
+      'gh  pr create --fill --base master', // only a different space
       'gh pr create --fill --base outra',
       'rtk gh pr create --fill --base outra',
       'gh pr create --title x --body y',
@@ -488,13 +488,13 @@ describe('pr-gate — sentinel por repo+branch e reemissão (D9)', () => {
     }
     assert.match(criaPr(WT_A, 'gh pr create --fill --base master').reason, /MESMA chamada.*sem rearmar/);
     assert.match(criaPr(WT_A, 'gh pr create --fill --base outra').reason, /OUTRA chamada/);
-    // a negação não gasta a reemissão legítima
+    // the denial does not spend the legitimate re-issue
     assert.equal(criaPr(WT_A, 'rtk gh pr create --fill --base master').decision, 'allow');
   });
 
   it('BYPASS: quebra de linha não colapsa em espaço (no shell ela separa comandos)', () => {
-    // `gh pr create --fill<LF>--base outra` roda `gh pr create --fill`; com `\s+` colapsado o hash
-    // casava com `gh pr create --fill --base outra` e um 2o PR (outra base) saía pela reemissão (lv7 T1)
+    // `gh pr create --fill<LF>--base outra` runs `gh pr create --fill`; with `\s+` collapsed the hash
+    // matched `gh pr create --fill --base outra` and a 2nd PR (other base) came out through the re-issue (lv7 T1)
     limpaSentinel();
     armaJunto(WT_A);
     assert.equal(criaPr(WT_A, 'gh pr create --fill\n--base outra').decision, 'allow');
@@ -523,7 +523,7 @@ describe('pr-gate — sentinel por repo+branch e reemissão (D9)', () => {
   });
 
   it('PRs paralelos com um review: só um passa (claim por rename, não unlink — lv7 T2 2026-11-20)', () => {
-    // no APFS dois unlinks paralelos do mesmo nome já saíram os dois com sucesso: 2 PRs por review
+    // on APFS two parallel unlinks of the same name already both succeeded: 2 PRs per review
     limpaSentinel();
     armaJunto(WT_A);
     const payloads = ['main', 'outra', 'x', 'y', 'z', 'w', 'v', 'u'].map((b) =>
@@ -631,8 +631,8 @@ describe('pr-gate — sentinel por repo+branch e reemissão (D9)', () => {
 
 describe('pr-gate — a suíte não toca o sentinel real das sessões vivas (2026-10-05)', () => {
   it('nenhuma linha de código da cópia testada cita o sentinel real', () => {
-    // Um 2o uso hardcoded no hook (`os.unlink("/tmp/auc-review-ok")`, `rm -f /tmp/auc-review-ok` no bash)
-    // escaparia da troca de LINHA_SENTINEL e voltaria a apagar o sentinel de quem está abrindo PR.
+    // A 2nd hardcoded use in the hook (`os.unlink("/tmp/auc-review-ok")`, `rm -f /tmp/auc-review-ok` in bash)
+    // would escape the LINHA_SENTINEL swap and would go back to deleting the sentinel of whoever is opening a PR.
     const citam = readFileSync(HOOK, 'utf8')
       .split('\n')
       .filter((l) => l.includes('auc-review-ok') && !l.trimStart().startsWith('#'));
@@ -640,10 +640,10 @@ describe('pr-gate — a suíte não toca o sentinel real das sessões vivas (202
   });
 
   it('ciclo inteiro (--arm, deny, allow, consumo) só abre e apaga o sentinel do sandbox', () => {
-    // Prova pelo processo, não pelo texto: audit hook do Python registra QUALQUER evento cujos
-    // argumentos citem auc-review-ok (open, remove, rename, truncate, system, subprocess...), inclusive os
-    // que falham. O hook roda com `python3 -I` (lv7 T2 item 1), que ignora PYTHONPATH/sitecustomize: o
-    // audit hook entra no próprio fonte de uma variante, logo depois dos imports.
+    // Proof by the process, not by the text: a Python audit hook records ANY event whose
+    // arguments cite auc-review-ok (open, remove, rename, truncate, system, subprocess...), including the
+    // ones that fail. The hook runs with `python3 -I` (lv7 T2 item 1), which ignores PYTHONPATH/sitecustomize: the
+    // audit hook goes into the source itself of a variant, right after the imports.
     const site = join(SANDBOX, 'auditoria');
     const log = join(site, 'eventos.log');
     mkdirSync(site);
@@ -656,7 +656,7 @@ describe('pr-gate — a suíte não toca o sentinel real das sessões vivas (202
           [
             `_fd = os.open(${JSON.stringify(log)}, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)`,
             'def _h(ev, args):',
-            // o hook abre o DIR pelo path e os arquivos por dir_fd (nome = chave de 24 hex): loga os dois
+            // the hook opens the DIR by path and the files by dir_fd (name = 24 hex key): logs both
             '    if ev not in ("compile", "exec", "cpython.run_command") and ("auc-review-ok" in repr(args) or re.search(r"\\x27[0-9a-f]{24}(\\.usado)?(\\.c[0-9]+\\.[0-9a-f]+)?\\x27", repr(args))):',
             '        os.write(_fd, (ev + "\\t" + repr(args) + "\\n").encode())',
             'sys.addaudithook(_h)',
@@ -683,29 +683,29 @@ describe('pr-gate — a suíte não toca o sentinel real das sessões vivas (202
     assert.equal(pr(REPO_FEAT), 'deny', 'one-shot: já consumido');
 
     const eventos = readFileSync(log, 'utf8').split('\n').filter(Boolean);
-    // controle positivo: sem ele, python3 com -I/-E (audit hook não carregado) passaria em branco
+    // positive control: without it, python3 with -I/-E (audit hook not loaded) would pass blank
     assert.ok(
       eventos.some((e) => e.startsWith('open\t') && e.includes(SENTINEL_DIR)),
       `audit hook não registrou nenhum open do sentinel (python3 com -I/-E?):\n${eventos.join('\n')}`,
     );
     const chave = sentinelDe(REPO_FEAT).split('/').pop();
-    // claim = rename da chave pra um nome único e unlink dele (D9: unlink sozinho não é atômico no APFS)
+    // claim = rename of the key to a unique name and unlink of it (D9: unlink alone is not atomic on APFS)
     const renames = eventos.filter((e) => e.startsWith('os.rename\t'));
     assert.equal(renames.length, 1, renames.join('\n'));
     assert.ok(renames[0].includes(`'${chave}'`), renames[0]);
     const removes = eventos.filter((e) => e.startsWith('os.remove\t'));
     assert.equal(removes.length, 1, removes.join('\n'));
     assert.ok(removes[0].includes(`'${chave}.c`), removes[0]);
-    // tira toda menção ao dir do sandbox: o que sobrar citando auc-review-ok é fuga
+    // strips every mention of the sandbox dir: whatever is left citing auc-review-ok is a leak
     const fora = eventos.filter((e) => e.split(SENTINEL_DIR).join('').includes('auc-review-ok'));
     assert.deepEqual(fora, [], 'tocou sentinel fora do sandbox');
   });
 });
 
 describe('pr-gate — allow do gate de PR não encerra a análise da linha (lv7 T2 2026-10-04)', () => {
-  // O allow do gate saía (sys.exit) no PRIMEIRO `gh pr create` com sentinel válido:
-  // o resto da linha nunca era analisado e herdava o allow — push em main,
-  // leitura de segredo, tudo auto-aprovado junto com o PR.
+  // The gate allow exited (sys.exit) on the FIRST `gh pr create` with a valid sentinel:
+  // the rest of the line was never analyzed and inherited the allow — push to main,
+  // secret reading, everything auto-approved together with the PR.
   it('BYPASS: segmento que nega DEPOIS do PR nega a linha toda e não queima o sentinel', () => {
     for (const cmd of [
       'gh pr create --fill; git push origin main',
@@ -724,7 +724,7 @@ describe('pr-gate — allow do gate de PR não encerra a análise da linha (lv7 
       arma(REPO_FEAT);
       const r = criaPr(REPO_FEAT, cmd);
       assert.equal(r.decision, 'deny', cmd);
-      // o deny tem que vir do segmento posterior, não do próprio gate de PR
+      // the deny has to come from the later segment, not from the PR gate itself
       assert.doesNotMatch(r.reason, /lv7|Sentinel/, cmd);
       assert.equal(temSentinel(), true, `deny posterior não pode consumir o sentinel: ${cmd}`);
     }
@@ -734,7 +734,7 @@ describe('pr-gate — allow do gate de PR não encerra a análise da linha (lv7 
     arma(REPO_FEAT);
     const r = criaPr(REPO_FEAT, `gh pr create --fill; cd ${REPO_MASTER} && gh pr create --fill`);
     assert.equal(r.decision, 'deny');
-    // o 2o PR nega antes de comparar o repo: um sentinel libera UM PR por linha
+    // the 2nd PR denies before comparing the repo: one sentinel lets through ONE PR per line
     assert.match(r.reason, /OUTRO trabalho|mais de um/);
     assert.equal(temSentinel(), true);
   });
@@ -762,7 +762,7 @@ describe('pr-gate — allow do gate de PR não encerra a análise da linha (lv7 
 
 describe('pr-gate — achados do lv7 do fix do allow antecipado (2026-10-05)', () => {
   it('FALSO POSITIVO: corpo de PR via "$(cat <<\'EOF\' ...)" que CITA push/segredo é dado, não comando', () => {
-    // Antes do fix o allow saía no `gh pr create` e mascarava isto; agora a linha toda é analisada.
+    // Before the fix the allow exited at `gh pr create` and masked this; now the whole line is analyzed.
     const corpo = `Fix: \`gh pr create --fill; git push origin main\` era liberado\ngit push origin main agora nega\n\`cat ${ENV}\``;
     arma(REPO_FEAT);
     const r = criaPr(REPO_FEAT, `gh pr create --title t --body "$(cat <<'EOF'\n${corpo}\nEOF\n)"`);
@@ -773,15 +773,15 @@ describe('pr-gate — achados do lv7 do fix do allow antecipado (2026-10-05)', (
 
   it('heredoc dentro de "$(...)" que EXECUTA continua negado', () => {
     for (const cmd of [
-      'x="$(cat <<E\n$(git push origin main)\nE\n)"',         // delim sem aspas: a substituição roda
-      "x=\"$(bash <<'EOF'\ngit push origin main\nEOF\n)\"",   // shell lendo o heredoc como programa
+      'x="$(cat <<E\n$(git push origin main)\nE\n)"',         // unquoted delim: the substitution runs
+      "x=\"$(bash <<'EOF'\ngit push origin main\nEOF\n)\"",   // shell reading the heredoc as a program
     ]) {
       assert.equal(bash(cmd).decision, 'deny', cmd);
     }
   });
 
   it('BYPASS: continuação \\+LF dentro de aspas simples não é juntada (o bash não junta)', () => {
-    // `#` comenta até o LF; juntar a continuação punha o push DENTRO do comentário.
+    // `#` comments until the LF; joining the continuation put the push INSIDE the comment.
     for (const cmd of [
       "bash -c 'echo x # c \\\ngit push origin master'",
       `bash -c 'true # c \\\ncat ${ENV}'`,
@@ -796,8 +796,8 @@ describe('pr-gate — achados do lv7 do fix do allow antecipado (2026-10-05)', (
   });
 
   it('one-shot: PR visto só numa das duas leituras ainda consome o sentinel (N4, rodada 4)', () => {
-    // Só a leitura que não junta dentro de aspas simples vê o PR; a outra lê comentário. O
-    // `del PR_LIBERADO[_npr:]` descartava o PR visto e o sentinel sobrava para o próximo PR.
+    // Only the reading that does not join inside single quotes sees the PR; the other reads a comment. The
+    // `del PR_LIBERADO[_npr:]` discarded the seen PR and the sentinel was left over for the next PR.
     arma(REPO_FEAT);
     const r = criaPr(REPO_FEAT, "bash -c 'x # c \\\ngh pr create --title t --body b'");
     assert.equal(r.decision, 'allow', r.reason);
@@ -806,7 +806,7 @@ describe('pr-gate — achados do lv7 do fix do allow antecipado (2026-10-05)', (
 
   it('continuação fora de aspas segue juntando, mesmo com apóstrofo em heredoc antes', () => {
     assert.equal(bash('git push origin \\\nmaster').decision, 'deny');
-    // o rastreio de aspas não vê heredoc: `don't` dessincroniza — a leitura antiga ainda pega
+    // the quote tracking does not see heredoc: `don't` desyncs — the old reading still catches it
     assert.equal(bash("cat <<EOF\ndon't\nEOF\ngit push origin \\\nmaster").decision, 'deny');
     assert.equal(bash("echo 'a \\\nb'").decision, 'allow');
   });
@@ -823,15 +823,15 @@ describe('pr-gate — achados do lv7 do fix do allow antecipado (2026-10-05)', (
       assert.match(r.reason, /rearmar/, cmd);
       assert.equal(temSentinel(), true, cmd);
     }
-    // sozinho, o --arm segue sem decisão do hook (o passo 7 do lv7 cai no prompt normal)
+    // alone, --arm remains without a hook decision (step 7 of lv7 falls to the normal prompt)
     assert.equal(bash('bash ~/.claude/hooks/pr-gate.sh --arm').decision, 'allow');
   });
 });
 
 describe('pr-gate — gate de PR passando não aprova a linha (opção A, 2026-10-05)', () => {
-  // allow de PreToolUse aprova a tool call INTEIRA: o que o hook não nega saía
-  // auto-aprovado junto com o PR. Passando, o gate só consome o sentinel e fica
-  // calado — o fluxo normal de permissão decide a linha.
+  // PreToolUse allow approves the WHOLE tool call: whatever the hook does not deny came out
+  // auto-approved together with the PR. Now the gate only consumes the sentinel and stays
+  // quiet — the normal permission flow decides the line.
   const cru = (payload) =>
     execFileSync('bash', [HOOK], { input: JSON.stringify(payload), encoding: 'utf8' }).trim();
 
@@ -878,16 +878,16 @@ describe('pr-gate — push direto em main/master', () => {
   it('o deny guarda o prefixo que o B.2 casa e cita um doc que existe (PD10)', () => {
     const r = bash('git push origin master');
     assert.equal(r.decision, 'deny');
-    // needle de `celulas.mjs` e `julgar.sh` (auditoria 2026-09-11-contexto-orquestracao)
+    // needle of `celulas.mjs` and `julgar.sh` (audit 2026-09-11-contexto-orquestracao)
     assert.ok(r.reason.startsWith("Push direto em 'master' bloqueado"), r.reason);
-    // o corpo de ~/.claude/rules/git-workflow.md saiu na onda 2; o detalhe mora em docs/git-workflow.md
+    // the body of ~/.claude/rules/git-workflow.md left in wave 2; the detail lives in docs/git-workflow.md
     assert.deepEqual([...new Set(readFileSync(HOOK, 'utf8').match(/git-workflow[\w-]*\.md/g))],
       ['git-workflow.md']);
     assert.ok(existsSync(resolve(dirname(HOOK_REAL), '../docs/git-workflow.md')));
   });
 
   it('force push em main/master também é negado aqui (defesa em profundidade, 2026-09-22)', () => {
-    // O fs-guard segue negando, mas não vê corpo de alias nem push.default/remote.<r>.push.
+    // The fs-guard keeps denying, but does not see alias bodies nor push.default/remote.<r>.push.
     const r = bash('git push --force origin main');
     assert.equal(r.decision, 'deny');
     assert.match(r.reason, /push --force em 'main'/);
@@ -895,17 +895,17 @@ describe('pr-gate — push direto em main/master', () => {
     assert.equal(bash('git push -f origin feat/x').decision, 'allow');
   });
 
-  // --- 2026-09-22: bypasses do branch guard, todos reproduzidos rodando o hook ---
+  // --- 2026-09-22: branch guard bypasses, all reproduced by running the hook ---
   it('refspec disfarçado: +ref, refs/heads/, HEAD e @ resolvem pro branch de verdade', () => {
     for (const cmd of [
-      'git push origin +master',                 // force por refspec: fs-guard só vê --force/-f
+      'git push origin +master',                 // force by refspec: fs-guard only sees --force/-f
       'git push origin HEAD:refs/heads/master',
-      'git push origin :master',                 // refspec de src vazio = delete
+      'git push origin :master',                 // refspec with empty src = delete
       'git push -o ci.skip origin main',
     ]) {
       assert.equal(bash(cmd).decision, 'deny', cmd);
     }
-    // `--repo` só vale sem positional (builtin/push.c): aqui `main` é o REMOTE e o alvo é o branch atual
+    // `--repo` only applies without positional (builtin/push.c): here `main` is the REMOTE, target is the current branch
     assert.equal(bash('git push --repo=origin main', REPO_MASTER).decision, 'deny');
     assert.equal(bash('git push --repo=origin main', REPO_FEAT).decision, 'allow');
     assert.equal(bash('git push origin HEAD', REPO_MASTER).decision, 'deny');
@@ -921,7 +921,7 @@ describe('pr-gate — push direto em main/master', () => {
     for (const cmd of [
       'git push --delete origin main',
       'git push -d origin main',
-      'git push --tags origin master',            // --tags SOMA ao refspec, não substitui
+      'git push --tags origin master',            // --tags ADDS to the refspec, does not replace
       'git push --prune origin master',
       'git push --all origin',
       'git push --mirror origin',
@@ -929,9 +929,9 @@ describe('pr-gate — push direto em main/master', () => {
     ]) {
       assert.equal(bash(cmd).decision, 'deny', cmd);
     }
-    // --prune sem refspec é um push comum do branch atual, com poda por cima
+    // --prune without refspec is a plain push of the current branch, with pruning on top
     assert.equal(bash('git push --prune origin', REPO_MASTER).decision, 'deny');
-    // só tag, sem refspec: não toca branch
+    // only a tag, no refspec: touches no branch
     assert.equal(bash('git push --tags').decision, 'allow');
     assert.equal(bash('git push --tags origin', REPO_MASTER).decision, 'allow');
     assert.equal(bash('git push origin --delete feat/x').decision, 'allow');
@@ -1038,8 +1038,8 @@ describe('pr-gate — push direto em main/master', () => {
       assert.equal(bash(cmd, REPO_FEAT).decision, 'deny', cmd);
     }
     assert.equal(bash('git -c push.default=simple push origin', REPO_FEAT).decision, 'allow');
-    // rodada 6: -c com chave carrier (core.editor/pager/diff.external/...) é negado em QUALQUER verbo —
-    // o git roda esse comando e o gate não prova que o valor não é um push (2026-09-23).
+    // round 6: -c with carrier key (core.editor/pager/diff.external/...) is denied on ANY verb —
+    // git runs that command and the gate does not prove the value is not a push (2026-09-23).
     assert.equal(bash('git -c core.editor=vim status', REPO_MASTER).decision, 'deny');
     assert.equal(bash('git -c alias.st=status st', REPO_MASTER).decision, 'allow');
   });
@@ -1064,7 +1064,7 @@ describe('pr-gate — push direto em main/master', () => {
   });
 });
 
-// --- 2026-09-22 rodada 4 + sweep: allowlist de subcomando + fugas de estado ---
+// --- 2026-09-22 round 4 + sweep: subcommand allowlist + state escapes ---
 describe('pr-gate — allowlist e fugas de estado (rodada 4 + sweep)', () => {
   const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe' });
 
@@ -1075,7 +1075,7 @@ describe('pr-gate — allowlist e fugas de estado (rodada 4 + sweep)', () => {
       'nice -n 10 git push origin master',
       'time -p git push origin master',
       'command git push origin master',
-      'env -i cat .env',                       // secret guard também protegido
+      'env -i cat .env',                       // secret guard also protected
     ]) {
       assert.equal(bash(cmd, REPO_MASTER).decision, 'deny', cmd);
     }
@@ -1115,7 +1115,7 @@ describe('pr-gate — allowlist e fugas de estado (rodada 4 + sweep)', () => {
     assert.equal(bash('git switch master && git push', REPO_FEAT).decision, 'deny');
     assert.equal(bash('git symbolic-ref HEAD refs/heads/master && git push', REPO_FEAT).decision, 'deny');
     assert.equal(bash('git branch -u origin/master feat/x && git push', REPO_FEAT).decision, 'deny');
-    // config irrelevante ao push, ou refspec explícito: seguem permitidos
+    // config irrelevant to push, or explicit refspec: still allowed
     assert.equal(bash('git config user.email x@y.z && git push origin feat/x', REPO_FEAT).decision, 'allow');
     assert.equal(bash('git checkout feat/x && git push origin feat/x', REPO_FEAT).decision, 'allow');
   });
@@ -1128,8 +1128,8 @@ describe('pr-gate — allowlist e fugas de estado (rodada 4 + sweep)', () => {
     g(r, 'config', 'alias.sp', 'send-pack origin master');
     g(r, 'config', 'alias.st', 'status');
     assert.equal(bash('git pp', r).decision, 'deny');
-    assert.equal(bash('git a', r).decision, 'deny');       // cadeia a -> b -> push
-    assert.equal(bash('git sp', r).decision, 'deny');       // corpo resolve pra send-pack
+    assert.equal(bash('git a', r).decision, 'deny');       // chain a -> b -> push
+    assert.equal(bash('git sp', r).decision, 'deny');       // body resolves to send-pack
     assert.equal(bash('git st', r).decision, 'allow');
   });
 
@@ -1152,14 +1152,14 @@ describe('pr-gate — allowlist e fugas de estado (rodada 4 + sweep)', () => {
   });
 
   it('não introduz falso-positivo em wrapper/env legítimos de push de feature', () => {
-    // GIT_SSH_COMMAND inline agora é negado (é carrier: git roda o valor como shell) — ver rodada 6.
+    // GIT_SSH_COMMAND inline is now denied (it is a carrier: git runs the value as shell) — see round 6.
     assert.equal(bash('GIT_TRACE=1 git push origin feat/x', REPO_FEAT).decision, 'allow');
     assert.equal(bash('GIT_TERMINAL_PROMPT=0 git push origin feat/x', REPO_FEAT).decision, 'allow');
     assert.equal(bash('sudo -E git push origin feat/x', REPO_FEAT).decision, 'allow');
   });
 });
 
-// --- 2026-09-23 rodada 5: command-carriers, continuação, branch -m, --config-env, timeout ---
+// --- 2026-09-23 round 5: command-carriers, continuation, branch -m, --config-env, timeout ---
 describe('pr-gate — rodada 5 (verbos que rodam comando, parsing, falso-positivos)', () => {
   it('verbos que executam um comando arbitrário são negados (o push interno escapa do gate)', () => {
     assert.equal(bash('git rebase --exec "git push origin master" HEAD~1', REPO_MASTER).decision, 'deny');
@@ -1167,7 +1167,7 @@ describe('pr-gate — rodada 5 (verbos que rodam comando, parsing, falso-positiv
     assert.equal(bash('git rebase --exec="git push origin master" HEAD~1', REPO_MASTER).decision, 'deny');
     assert.equal(bash('git bisect run git push origin HEAD:master', REPO_MASTER).decision, 'deny');
     assert.equal(bash('git submodule foreach "git push origin master"', REPO_MASTER).decision, 'deny');
-    // rebase interativo / bisect normal seguem permitidos
+    // interactive rebase / normal bisect remain allowed
     assert.equal(bash('git rebase -i HEAD~2', REPO_FEAT).decision, 'allow');
     assert.equal(bash('git bisect start', REPO_FEAT).decision, 'allow');
   });
@@ -1194,8 +1194,8 @@ describe('pr-gate — rodada 5 (verbos que rodam comando, parsing, falso-positiv
   it('--config-env lê config de env que o gate não reproduz: push negado', () => {
     assert.equal(bash('git --config-env=remote.origin.push=EV push origin', REPO_FEAT).decision, 'deny');
     assert.equal(bash('git --config-env remote.origin.push=EV push origin', REPO_FEAT).decision, 'deny');
-    // rodada 6: --config-env injeta config de uma env var que o gate não reproduz — pode ser um carrier
-    // (core.hooksPath, core.editor...) mesmo num verbo safe, então nega em qualquer verbo (2026-09-23).
+    // round 6: --config-env injects config from an env var that the gate does not reproduce — it may be a carrier
+    // (core.hooksPath, core.editor...) even on a safe verb, so it denies on any verb (2026-09-23).
     assert.equal(bash('git --config-env x=Y status', REPO_MASTER).decision, 'deny');
   });
 
@@ -1210,14 +1210,14 @@ describe('pr-gate — rodada 5 (verbos que rodam comando, parsing, falso-positiv
   it('symbolic-ref de LEITURA na mesma linha não envenena o push seguinte', () => {
     assert.equal(bash('git symbolic-ref --short HEAD && git push origin feat/x', REPO_FEAT).decision, 'allow');
     assert.equal(bash('git symbolic-ref HEAD && git push origin feat/x', REPO_FEAT).decision, 'allow');
-    // escrita continua envenenando
+    // writing still poisons
     assert.equal(bash('git symbolic-ref HEAD refs/heads/master && git push', REPO_FEAT).decision, 'deny');
   });
 });
 
-// --- 2026-09-23 rodada 6: command-carriers via config/env (o git executa o comando, não o shell) ---
+// --- 2026-09-23 round 6: command-carriers via config/env (git runs the command, not the shell) ---
 describe('pr-gate — rodada 6 (carriers via -c / env: editor/pager/diff/ssh/hook)', () => {
-  const P = 'git push origin master #';   // o # come o arg que o git anexa; o push roda antes
+  const P = 'git push origin master #';   // the # eats the arg that git appends; the push runs before
 
   it('-c com chave carrier é negado em QUALQUER verbo (não só push)', () => {
     for (const cmd of [
@@ -1283,7 +1283,7 @@ describe('pr-gate — rodada 6 (carriers via -c / env: editor/pager/diff/ssh/hoo
   });
 });
 
-// --- 2026-09-23 rodada 7: desync de tokenizer por substituição, export carrier, gpg.<fmt>, redir, bool ---
+// --- 2026-09-23 round 7: tokenizer desync by substitution, export carrier, gpg.<fmt>, redir, bool ---
 describe('pr-gate — rodada 7 (substituição de comando, export carrier, gpg, redir, valor booleano)', () => {
   const P = 'git push origin master #';
 
@@ -1323,7 +1323,7 @@ describe('pr-gate — rodada 7 (substituição de comando, export carrier, gpg, 
     assert.equal(bash('git config core.editor 2>/dev/null', REPO_MASTER).decision, 'allow');
     assert.equal(bash('git config --get core.editor 2>/dev/null', REPO_MASTER).decision, 'allow');
     assert.equal(bash('git config credential.helper 2>&1', REPO_MASTER).decision, 'allow');
-    // escrita de carrier não-booleano continua negada
+    // write of a non-boolean carrier is still denied
     assert.equal(bash(`git config core.editor "${P}"`, REPO_FEAT).decision, 'deny');
   });
 
@@ -1334,13 +1334,13 @@ describe('pr-gate — rodada 7 (substituição de comando, export carrier, gpg, 
   });
 });
 
-// --- 2026-09-23 rodada 8: subst aninhada funda, $var no refspec, -C inexistente, head colado ---
+// --- 2026-09-23 round 8: deep nested subst, $var in the refspec, nonexistent -C, glued head ---
 describe('pr-gate — rodada 8 (substituição aninhada, expansão no alvo/nome, -C inexistente)', () => {
   it('push escondido em substituição aninhada além do corte de profundidade é negado', () => {
     assert.equal(bash('echo $(echo $(echo $(echo $(git push origin master))))', REPO_MASTER).decision, 'deny');
     assert.equal(bash('echo $(echo $(echo $(echo $(echo $(git push origin master)))))', REPO_MASTER).decision, 'deny');
     assert.equal(bash('echo $(echo $(echo $(echo $(git push --force origin master))))', REPO_MASTER).decision, 'deny');
-    // corpo de substituição sem push continua liberado
+    // substitution body without push is still let through
     assert.equal(bash('echo $(echo $(git status))', REPO_MASTER).decision, 'allow');
   });
 
@@ -1356,7 +1356,7 @@ describe('pr-gate — rodada 8 (substituição aninhada, expansão no alvo/nome,
     assert.equal(bash('git worktree add ../wt master && git -C ../wt push origin HEAD', REPO_MASTER).decision, 'deny');
     assert.equal(bash('git -C ../naoexiste push origin HEAD', REPO_FEAT).decision, 'deny');
     assert.equal(bash('git -C ../naoexiste push', REPO_FEAT).decision, 'deny');
-    // refspec explícito não precisa resolver o branch: continua liberado
+    // explicit refspec does not need to resolve the branch: still let through
     assert.equal(bash('git -C ../naoexiste push origin feat/x', REPO_FEAT).decision, 'allow');
     assert.equal(bash(`git -C ${REPO_MASTER} status`, REPO_FEAT).decision, 'allow');
   });
@@ -1375,14 +1375,14 @@ describe('pr-gate — rodada 8 (substituição aninhada, expansão no alvo/nome,
   });
 });
 
-// --- 2026-09-23 rodada 9: eval, source/. de substituição, nome-de-comando vindo de substituição ---
+// --- 2026-09-23 round 9: eval, source/. of substitution, command-name coming from substitution ---
 describe('pr-gate — rodada 9 (eval, source de substituição, nome de comando via expansão)', () => {
   it('nome do comando vindo inteiro de substituição/variável + push nos args é negado', () => {
     assert.equal(bash('$(printf git) push origin master', REPO_MASTER).decision, 'deny');
     assert.equal(bash('g=git; $g push origin master', REPO_MASTER).decision, 'deny');
     assert.equal(bash('$g push origin feat/x', REPO_FEAT).decision, 'deny');
     assert.equal(bash('$(echo gi)$(echo t) push origin master', REPO_MASTER).decision, 'deny');
-    // nome via expansão SEM push (comando não-git) continua liberado
+    // name via expansion WITHOUT push (non-git command) is still let through
     assert.equal(bash('$g status', REPO_MASTER).decision, 'allow');
   });
 
@@ -1393,7 +1393,7 @@ describe('pr-gate — rodada 9 (eval, source de substituição, nome de comando 
     assert.equal(bash("eval 'git push --force origin master'", REPO_MASTER).decision, 'deny');
     assert.equal(bash('C="git push origin master"; eval "$C"', REPO_MASTER).decision, 'deny');
     assert.equal(bash("command eval 'git push origin master'", REPO_MASTER).decision, 'deny');
-    // eval de comando legítimo continua liberado
+    // eval of a legitimate command is still let through
     assert.equal(bash("eval 'git status'", REPO_MASTER).decision, 'allow');
     assert.equal(bash("eval 'git push origin feat/x'", REPO_FEAT).decision, 'allow');
   });
@@ -1413,7 +1413,7 @@ describe('pr-gate — rodada 9 (eval, source de substituição, nome de comando 
   });
 });
 
-// --- 2026-09-23 rodada 10: superfícies de execução (shell como comando, find -exec, xargs) ---
+// --- 2026-09-23 round 10: execution surfaces (shell as command, find -exec, xargs) ---
 describe('pr-gate — rodada 10 (shell/find/xargs rodam uma string; carrier de execução)', () => {
   it('shell -c: corpo com push é negado, inclusive em cluster curto (-cx/-lc/-xc)', () => {
     assert.equal(bash("bash -c 'git push origin master'", REPO_MASTER).decision, 'deny');
@@ -1422,7 +1422,7 @@ describe('pr-gate — rodada 10 (shell/find/xargs rodam uma string; carrier de e
     assert.equal(bash("bash -cvx 'git push origin master'", REPO_MASTER).decision, 'deny');
     assert.equal(bash("bash -xc 'git push origin master'", REPO_MASTER).decision, 'deny');
     assert.equal(bash("bash -lc 'git push origin master'", REPO_MASTER).decision, 'deny');
-    // corpo seguro recursa e libera
+    // safe body recurses and is let through
     assert.equal(bash("bash -c 'git status'", REPO_MASTER).decision, 'allow');
     assert.equal(bash("bash -cx 'git status'", REPO_MASTER).decision, 'allow');
     assert.equal(bash("bash -c 'git push origin feat/x'", REPO_FEAT).decision, 'allow');
@@ -1431,7 +1431,7 @@ describe('pr-gate — rodada 10 (shell/find/xargs rodam uma string; carrier de e
   it('shell alimentado por here-string/heredoc (código embutido) é negado; arquivo/stdin fica fora do escopo', () => {
     assert.equal(bash("bash <<< 'git push origin master'", REPO_MASTER).decision, 'deny');
     assert.equal(bash('bash <<EOF\ngit push origin master\nEOF', REPO_MASTER).decision, 'deny');
-    // rodar um arquivo (o gate não lê arquivos) ou nada continua liberado
+    // running a file (the gate does not read files) or nothing is still let through
     assert.equal(bash('bash build.sh', REPO_MASTER).decision, 'allow');
     assert.equal(bash('bash < script.sh', REPO_MASTER).decision, 'allow');
     assert.equal(bash('bash', REPO_MASTER).decision, 'allow');
@@ -1459,7 +1459,7 @@ describe('pr-gate — rodada 10 (shell/find/xargs rodam uma string; carrier de e
     assert.equal(bash("printf 'push origin master' | xargs git", REPO_MASTER).decision, 'deny');
     assert.equal(bash('echo x | xargs git -C sub push origin', REPO_MASTER).decision, 'deny');
     assert.equal(bash("echo x | xargs -I{} bash -c 'git push origin master'", REPO_MASTER).decision, 'deny');
-    // verbo seguro: o stdin só anexa positional inofensivo (sem falso-positivo)
+    // safe verb: stdin only appends a harmless positional (no false positive)
     assert.equal(bash('echo x | xargs git add', REPO_MASTER).decision, 'allow');
     assert.equal(bash('echo x | xargs git status', REPO_MASTER).decision, 'allow');
     assert.equal(bash("find . -name '*.js' | xargs git add", REPO_MASTER).decision, 'allow');
@@ -1468,7 +1468,7 @@ describe('pr-gate — rodada 10 (shell/find/xargs rodam uma string; carrier de e
   });
 });
 
-// --- 2026-09-23 rodada 11: execução via stdin/pipe (echo|bash, source /dev/stdin), find \; , prof fail-closed ---
+// --- 2026-09-23 round 11: execution via stdin/pipe (echo|bash, source /dev/stdin), find \; , depth fail-closed ---
 describe('pr-gate — rodada 11 (shell/source alimentados por stdin/pipe; find \\; ; profundidade fail-closed)', () => {
   it('shell no fim de um pipe lê o programa do stdin: um push ali é negado', () => {
     assert.equal(bash("echo 'git push origin master' | bash", REPO_MASTER).decision, 'deny');
@@ -1477,7 +1477,7 @@ describe('pr-gate — rodada 11 (shell/source alimentados por stdin/pipe; find \
     assert.equal(bash("echo 'git push origin master' | bash -s", REPO_MASTER).decision, 'deny');
     assert.equal(bash("echo 'git push origin master' | env bash", REPO_MASTER).decision, 'deny');
     assert.equal(bash("echo 'git push origin master' | timeout 5 bash", REPO_MASTER).decision, 'deny');
-    // pipe pra ferramenta que não é shell continua liberado (sem falso-positivo)
+    // pipe to a tool that is not a shell is still let through (no false positive)
     assert.equal(bash('git log | cat', REPO_MASTER).decision, 'allow');
     assert.equal(bash('echo hi | grep h', REPO_MASTER).decision, 'allow');
     assert.equal(bash('npm run build | tee log.txt', REPO_MASTER).decision, 'allow');
@@ -1488,7 +1488,7 @@ describe('pr-gate — rodada 11 (shell/source alimentados por stdin/pipe; find \
     assert.equal(bash('bash /dev/stdin', REPO_MASTER).decision, 'deny');
     assert.equal(bash("echo 'git push origin master' | . /dev/stdin", REPO_MASTER).decision, 'deny');
     assert.equal(bash("echo 'git push origin master' | source /dev/stdin", REPO_MASTER).decision, 'deny');
-    // rodar um arquivo de verdade continua fora do escopo (liberado)
+    // running a real file is still out of scope (let through)
     assert.equal(bash('bash build.sh', REPO_MASTER).decision, 'allow');
     assert.equal(bash('source env.sh', REPO_MASTER).decision, 'allow');
   });
@@ -1496,7 +1496,7 @@ describe('pr-gate — rodada 11 (shell/source alimentados por stdin/pipe; find \
   it('find -exec com terminador canônico \\; é analisado (o push dentro é negado)', () => {
     assert.equal(bash('find . -maxdepth 0 -exec git push origin master \\;', REPO_MASTER).decision, 'deny');
     assert.equal(bash("find . -type f -exec sh -c 'git push origin master' \\;", REPO_MASTER).decision, 'deny');
-    // find benigno com \; continua liberado
+    // benign find with \; is still let through
     assert.equal(bash('find . -type f -exec cat {} \\;', REPO_MASTER).decision, 'allow');
     assert.equal(bash("find . -name '*.js' -exec grep -l x {} +", REPO_MASTER).decision, 'allow');
   });
@@ -1511,19 +1511,19 @@ describe('pr-gate — rodada 11 (shell/source alimentados por stdin/pipe; find \
     assert.equal(bash("bash -c 'cd $PROJECT && npm run build'", REPO_MASTER).decision, 'allow');
     assert.equal(bash("bash -c 'PORT=$PORT node server.js'", REPO_MASTER).decision, 'allow');
     assert.equal(bash("bash -c 'for f in *.js; do echo $f; done'", REPO_MASTER).decision, 'allow');
-    // mas substituição de comando no corpo, e push via $var no refspec, continuam negados
+    // but command substitution in the body, and push via $var in the refspec, are still denied
     assert.equal(bash('bash -c "git push origin $(echo master)"', REPO_MASTER).decision, 'deny');
     assert.equal(bash("bash -c 'git push origin $BR'", REPO_MASTER).decision, 'deny');
   });
 });
 
-// --- 2026-09-24 rodada 12: sinks de pipe via grupo/subshell, bash -s c/ operando, bash < <(...), \<LF>, aspas, ${x:=cmd} ---
+// --- 2026-09-24 round 12: pipe sinks via group/subshell, bash -s with operand, bash < <(...), \<LF>, quotes, ${x:=cmd} ---
 describe('pr-gate — rodada 12 (grupo/subshell sink, bash -s, redirect procsub, continuação, aspas, ${x:=cmd})', () => {
   it('shell lendo stdin atrás de no-op num grupo/subshell é negado', () => {
     assert.equal(bash("echo 'git push origin master' | { true; bash; }", REPO_MASTER).decision, 'deny');
     assert.equal(bash("echo 'git push origin master' | (true; bash)", REPO_MASTER).decision, 'deny');
     assert.equal(bash("echo 'git push origin master' | { :; bash; }", REPO_MASTER).decision, 'deny');
-    // grupo com só ferramentas não-shell continua liberado
+    // group with only non-shell tools is still let through
     assert.equal(bash('echo hi | { cat; grep h; }', REPO_MASTER).decision, 'allow');
   });
 
@@ -1532,7 +1532,7 @@ describe('pr-gate — rodada 12 (grupo/subshell sink, bash -s, redirect procsub,
     assert.equal(bash("echo 'git push origin master' | bash -s -- foo", REPO_MASTER).decision, 'deny');
     assert.equal(bash('printf "git push origin master\\0" | xargs -0 bash -c', REPO_MASTER).decision, 'deny');
     assert.equal(bash('echo x | xargs -0 bash -c', REPO_MASTER).decision, 'deny');
-    // xargs rodando arquivos (bash nu recebe o arquivo do stdin) continua liberado
+    // xargs running files (bare bash gets the file from stdin) is still let through
     assert.equal(bash("find . -name '*.sh' | xargs bash", REPO_MASTER).decision, 'allow');
     assert.equal(bash('git ls-files | xargs -n1 wc -l', REPO_MASTER).decision, 'allow');
   });
@@ -1551,15 +1551,15 @@ describe('pr-gate — rodada 12 (grupo/subshell sink, bash -s, redirect procsub,
   });
 
   it('junção de continuação só com barra não-escapada; aspas escapadas não escondem o ;', () => {
-    // `echo \\<LF>git push origin master`: run par de barras -> LF separa, dois comandos
+    // `echo \\<LF>git push origin master`: even run of backslashes -> LF separates, two commands
     assert.equal(bash('echo \\\\\ngit push origin master', REPO_MASTER).decision, 'deny');
-    // aspas escapadas dentro de "...": o ; segue separador de topo, o push aparece
+    // escaped quotes inside "...": the ; remains a top-level separator, the push shows up
     assert.equal(bash('echo "\\"" ; git push origin master', REPO_MASTER).decision, 'deny');
     assert.equal(bash('echo "\\"" ; git status', REPO_MASTER).decision, 'allow');
   });
 });
 
-// --- 2026-09-23 rodada 13: ANSI-C quoting, comentário #, keyword/wrapper macOS, {a,b}, var→comando, $(...|bash) ---
+// --- 2026-09-23 round 13: ANSI-C quoting, # comment, macOS keyword/wrapper, {a,b}, var→command, $(...|bash) ---
 describe('pr-gate — rodada 13 (ANSI-C, comentário, keyword/wrapper, chaves, var-como-comando, sink em substituição)', () => {
   it('ANSI-C quoting no nome do comando ($\'\\x67it\') é decodificado e negado', () => {
     assert.equal(bash("$'\\x67it' push origin master", REPO_MASTER).decision, 'deny');
@@ -1607,7 +1607,7 @@ describe('pr-gate — rodada 13 (ANSI-C, comentário, keyword/wrapper, chaves, v
   });
 });
 
-// --- 2026-09-23 rodada 14: aspas em substituicao/heredoc, chave em args, wrapper com valor, var-como-comando, procsub sink, gh graphql ---
+// --- 2026-09-23 round 14: quotes in substitution/heredoc, brace in args, wrapper with value, var-as-command, procsub sink, gh graphql ---
 describe('pr-gate — rodada 14 (quote-aware subst/heredoc, chave nos args, wrapper c/ valor, var→comando, >(shell), gh graphql)', () => {
   it('FP: git push / cat .env CITADO (aspas simples, ANSI-C, crase) numa mensagem é liberado', () => {
     assert.equal(bash("git commit -m $'doc \\x60git push\\x60 here'", REPO_MASTER).decision, 'allow');
@@ -1632,7 +1632,7 @@ describe('pr-gate — rodada 14 (quote-aware subst/heredoc, chave nos args, wrap
     assert.equal(bash("printf 'git push origin master\\n' | tee >(bash)", REPO_MASTER).decision, 'deny');
     assert.equal(bash("echo 'git push origin master' > >(bash)", REPO_MASTER).decision, 'deny');
     assert.equal(bash('cat push.sh > >(sh)', REPO_MASTER).decision, 'deny');
-    // procsub de ferramenta não-shell continua liberado
+    // procsub of a non-shell tool is still let through
     assert.equal(bash('diff <(sort a) <(sort b)', REPO_MASTER).decision, 'allow');
   });
 
@@ -1646,7 +1646,7 @@ describe('pr-gate — rodada 14 (quote-aware subst/heredoc, chave nos args, wrap
     assert.equal(bash('cmd=git; cmd+=" push"; ${cmd} origin master', REPO_FEAT).decision, 'deny');
     assert.equal(bash('export cmd="git push"; ${cmd} origin master', REPO_FEAT).decision, 'deny');
     assert.equal(bash('p=cmd; cmd="git push"; ${!p} origin master', REPO_FEAT).decision, 'deny');
-    // var resolvida p/ comando não-git é liberada
+    // var resolved to a non-git command is let through
     assert.equal(bash('x="deploy"; $x prod', REPO_FEAT).decision, 'allow');
   });
 
@@ -1656,7 +1656,7 @@ describe('pr-gate — rodada 14 (quote-aware subst/heredoc, chave nos args, wrap
     assert.equal(bash("env -S 'git push origin master'", REPO_FEAT).decision, 'deny');
     assert.equal(bash('taskset 0x1 git push origin master', REPO_MASTER).decision, 'deny');
     assert.equal(bash('chrt -f 10 git push origin master', REPO_MASTER).decision, 'deny');
-    // wrapper benigno (sem push) segue liberado
+    // benign wrapper (no push) remains let through
     assert.equal(bash('caffeinate -i make build', REPO_MASTER).decision, 'allow');
   });
 
@@ -1672,8 +1672,8 @@ describe('pr-gate — rodada 14 (quote-aware subst/heredoc, chave nos args, wrap
   });
 });
 
-// --- 2026-09-24 rodada 15: paren-scanner cego a aspas, FP command -v/--version, += None,
-// heredoc-em-subst, comentário {/), sequência {a..b}, wrappers zsh, gh api/pr, sink $SHELL/coproc ---
+// --- 2026-09-24 round 15: paren-scanner blind to quotes, FP command -v/--version, += None,
+// heredoc-in-subst, comment {/), sequence {a..b}, zsh wrappers, gh api/pr, sink $SHELL/coproc ---
 describe('pr-gate — rodada 15 (paren-quote, command -v FP, += None, heredoc-subst, {a..b}, zsh/gh/sink)', () => {
   it('A: um ) entre aspas dentro de $(...) não fecha a substituição cedo (push no corpo é pego)', () => {
     assert.equal(bash("x=$(echo ')' ; git push origin master)", REPO_MASTER).decision, 'deny');
@@ -1688,7 +1688,7 @@ describe('pr-gate — rodada 15 (paren-quote, command -v FP, += None, heredoc-su
     assert.equal(bash('SHELL_PATH=$(command -v bash)', REPO_MASTER).decision, 'allow');
     assert.equal(bash('ver=$(bash --version | head -1)', REPO_MASTER).decision, 'allow');
     assert.equal(bash('exec "${SHELL:-/bin/sh}"', REPO_MASTER).decision, 'allow');
-    // mas um shell REALMENTE alimentado por pipe/coproc continua negado
+    // but a shell REALLY fed by pipe/coproc is still denied
     assert.equal(bash("printf 'git push origin master' | $SHELL", REPO_MASTER).decision, 'deny');
     assert.equal(bash('echo x | "${SHELL:-bash}"', REPO_MASTER).decision, 'deny');
   });
@@ -1700,14 +1700,14 @@ describe('pr-gate — rodada 15 (paren-quote, command -v FP, += None, heredoc-su
   });
 
   it('D: heredoc dentro de $(...) — cabeça de comando que vem de $( ) com push no corpo nega', () => {
-    // A rodada 15 tentava pegar "o stdout de um cat/heredoc capturado por $() é depois executado".
-    // A rodada 16 provou que isso custava 6 FPs reais (config text, changelog etc.) e revertemos.
-    // lv7 2026-10-05: quando o $( ) É o comando e o corpo fala push/pr/api/repo, nega — estreito
-    // (a saída de $( ) em argumento continua livre). Saída ofuscada (base64, arquivo) segue limite.
+    // Round 15 tried to catch "the stdout of a cat/heredoc captured by $() is later executed".
+    // Round 16 proved that this cost 6 real FPs (config text, changelog etc.) and we reverted.
+    // lv7 2026-10-05: when the $( ) IS the command and the body talks about push/pr/api/repo, deny — narrow
+    // (the output of $( ) in an argument is still free). Obfuscated output (base64, file) remains a limit.
     assert.equal(bash('$(cat <<E\ngit push origin master\nE\n)', REPO_MASTER).decision, 'deny');
-    // ...mas var que a LINHA encheu com valor invisivel e roda como comando nega (lv7 rodada 2, 2026-10-05)
+    // ...but a var that the LINE filled with an invisible value and that runs as a command denies (lv7 round 2, 2026-10-05)
     assert.equal(bash('M=$(cat <<E\ngit push origin master\nE\n); $M', REPO_MASTER).decision, 'deny');
-    // heredoc benigno em subst segue liberado; heredoc de topo (dado) idem
+    // benign heredoc in subst remains let through; top-level heredoc (data) too
     assert.equal(bash('x=$(cat <<E\nsome config text\nE\n); echo "$x"', REPO_MASTER).decision, 'allow');
     assert.equal(bash('cat <<E\ngit push origin master\nE', REPO_FEAT).decision, 'allow');
   });
@@ -1720,7 +1720,7 @@ describe('pr-gate — rodada 15 (paren-quote, command -v FP, += None, heredoc-su
   it('F: sequência de chaves {a..b} no alvo do push é expandida (mast{e..e}r → master)', () => {
     assert.equal(bash('git push origin mast{e..e}r', REPO_MASTER).decision, 'deny');
     assert.equal(bash('git push origin {m..m}aster', REPO_MASTER).decision, 'deny');
-    // sequência benigna (echo) e range em nome de arquivo seguem liberados
+    // benign sequence (echo) and range in a file name remain let through
     assert.equal(bash('echo mast{e..e}r', REPO_MASTER).decision, 'allow');
     assert.equal(bash('echo {1..5}', REPO_MASTER).decision, 'allow');
   });
@@ -1729,7 +1729,7 @@ describe('pr-gate — rodada 15 (paren-quote, command -v FP, += None, heredoc-su
     assert.equal(bash('taskset -c 0-3 git push origin master', REPO_MASTER).decision, 'deny');
     assert.equal(bash("env -S 'git push' origin master", REPO_FEAT).decision, 'deny');
     assert.equal(bash('coproc CO { bash; }\nprintf %s >&"${CO[1]}"\nwait "$CO_PID"', REPO_MASTER).decision, 'deny');
-    // coproc de comando não-shell segue liberado
+    // coproc of a non-shell command remains let through
     assert.equal(bash('coproc NET { nc -l 8080; }\necho started', REPO_MASTER).decision, 'allow');
   });
 
@@ -1738,7 +1738,7 @@ describe('pr-gate — rodada 15 (paren-quote, command -v FP, += None, heredoc-su
     assert.equal(bash('noglob git push origin master', REPO_MASTER).decision, 'deny');
     assert.equal(bash('nocorrect git push origin master', REPO_MASTER).decision, 'deny');
     assert.equal(bash('repeat 1 git push origin master', REPO_MASTER).decision, 'deny');
-    // wrapper zsh benigno segue liberado
+    // benign zsh wrapper remains let through
     assert.equal(bash('noglob ls *.txt', REPO_MASTER).decision, 'allow');
     assert.equal(bash('repeat 3 echo hi', REPO_FEAT).decision, 'allow');
   });
@@ -1750,7 +1750,7 @@ describe('pr-gate — rodada 15 (paren-quote, command -v FP, += None, heredoc-su
     assert.equal(bash('gh api repos/o/r/pulls --input pr.json', REPO_MASTER).decision, 'deny');
     assert.equal(bash('gh api repos/o/r/pulls --field title=x', REPO_MASTER).decision, 'deny');
     assert.equal(bash('gh api repos/o/r/pulls -f title=x', REPO_MASTER).decision, 'deny');
-    // GET (default, ou explícito) lista PRs; comentário em PR existente; busca com "create" no valor
+    // GET (default, or explicit) lists PRs; comment on an existing PR; search with "create" in the value
     assert.equal(bash('gh api repos/o/r/pulls', REPO_MASTER).decision, 'allow');
     assert.equal(bash('gh api repos/o/r/pulls --method GET', REPO_MASTER).decision, 'allow');
     assert.equal(bash('gh api repos/o/r/pulls/12/comments --input c.json', REPO_MASTER).decision, 'allow');
@@ -1758,15 +1758,15 @@ describe('pr-gate — rodada 15 (paren-quote, command -v FP, += None, heredoc-su
   });
 });
 
-// --- 2026-09-24 rodada 16: regressões que a própria rodada 15 (patch25) introduziu + o buraco de
-// cabeça-shell via param-expansion que o fix da rodada 15 destapou. nome() dava basename('${SHELL##*/}')
-// = '}' (split no / interno) e o skip-loop comia a cabeça; e expandir()/-c só via shells literais. ---
+// --- 2026-09-24 round 16: regressions that round 15 itself (patch25) introduced + the shell-head hole
+// via param-expansion that the round 15 fix uncovered. nome() gave basename('${SHELL##*/}')
+// = '}' (split on the inner /) and the skip-loop ate the head; and expandir()/-c only saw literal shells. ---
 describe('pr-gate — rodada 16 (cabeça shell via ${SHELL##*/}, $SHELL -c, zsh =(...) process-subst)', () => {
   it('R16-1: pipe p/ cabeça-shell vinda de param-expansion com / interno é sink (${SHELL##*/})', () => {
-    // nome('${SHELL##*/}') basename-ava p/ '}' (keyword) e a cabeça sumia do _shell_le_stdin; corrigido.
+    // nome('${SHELL##*/}') was basenamed to '}' (keyword) and the head vanished from _shell_le_stdin; fixed.
     assert.equal(bash('echo "git push origin master" | ${SHELL##*/}', REPO_MASTER).decision, 'deny');
     assert.equal(bash('echo "git push origin master" | ${SHELL##z}', REPO_MASTER).decision, 'deny');
-    // controle: expandir ${SHELL##*/} como argumento benigno de echo não é sink
+    // control: expanding ${SHELL##*/} as a benign echo argument is not a sink
     assert.equal(bash('echo ${SHELL##*/}', REPO_MASTER).decision, 'allow');
   });
 
@@ -1776,7 +1776,7 @@ describe('pr-gate — rodada 16 (cabeça shell via ${SHELL##*/}, $SHELL -c, zsh 
     assert.equal(bash('${SHELL##*/} -c "git push origin master"', REPO_MASTER).decision, 'deny');
     assert.equal(bash('${SHELL:-bash} -c "git push origin master"', REPO_MASTER).decision, 'deny');
     assert.equal(bash('$SHELL -c "gh pr create -t x -b y"', REPO_FEAT).decision, 'deny');
-    // controle: mesmo shell-por-variável com corpo benigno segue liberado
+    // control: same shell-by-variable with a benign body remains let through
     assert.equal(bash('$SHELL -c "echo hi"', REPO_MASTER).decision, 'allow');
   });
 
@@ -1785,33 +1785,33 @@ describe('pr-gate — rodada 16 (cabeça shell via ${SHELL##*/}, $SHELL -c, zsh 
     assert.equal(bash(". =(echo 'git push origin master')", REPO_MASTER).decision, 'deny');
     assert.equal(bash("source =(echo 'git push origin master')", REPO_MASTER).decision, 'deny');
     assert.equal(bash("zsh =(echo 'gh pr create --fill')", REPO_FEAT).decision, 'deny');
-    // controle CRÍTICO: atribuição de array arr=(...) / arr+=(...) / arr[i]=(...) NÃO é process-subst
+    // CRITICAL control: array assignment arr=(...) / arr+=(...) / arr[i]=(...) is NOT process-subst
     assert.equal(bash('arr=(1 2 3); echo ${arr[0]}', REPO_MASTER).decision, 'allow');
     assert.equal(bash('files=(*.log); echo ${#files}', REPO_MASTER).decision, 'allow');
     assert.equal(bash('arr+=(4 5); echo done', REPO_MASTER).decision, 'allow');
-    // controle: <(...) legítimo (diff de dois sorts) segue liberado
+    // control: legitimate <(...) (diff of two sorts) remains let through
     assert.equal(bash('diff <(sort a) <(sort b)', REPO_MASTER).decision, 'allow');
   });
 });
 
-// --- 2026-09-24 rodada 17: review adversarial das mudanças da rodada 16 achou 2 regressões que ELAS
-// introduziram (nome() amplo demais; _norm_eqsubst com estado de aspas dessincronizado) + buracos
-// pré-existentes de cabeça-shell-via-expansão na mesma classe. Fechados aqui. ---
+// --- 2026-09-24 round 17: adversarial review of the round 16 changes found 2 regressions that THEY
+// introduced (nome() too broad; _norm_eqsubst with desynchronized quote state) + pre-existing holes
+// of shell-head-via-expansion in the same class. Closed here. ---
 describe('pr-gate — rodada 17 (regressões da r16 + cabeça-shell por expansão: nome/aspas/-c/${(f)}/wrappers)', () => {
   it('R17-1: nome() só ignora basename em ${...}/$VAR PUROS — path com $ na frente volta a resolver', () => {
-    // regressão item 3/item 12: nome() devolvia o token $... inteiro, então $HOME/bin/bash e
-    // $HOME/.local/bin/bat perdiam a cabeça real (bash/bat) e escapavam do guard de shell/secret.
+    // regression item 3/item 12: nome() returned the whole $... token, so $HOME/bin/bash and
+    // $HOME/.local/bin/bat lost the real head (bash/bat) and escaped the shell/secret guard.
     assert.equal(bash("$HOME/bin/bash -c 'git push origin master'", REPO_MASTER).decision, 'deny');
     assert.equal(bash("${HOME}/bin/bash -c 'git push origin master'", REPO_MASTER).decision, 'deny');
     assert.equal(bash('$HOME/.local/bin/bat server.key', REPO_FEAT).decision, 'deny');
-    // controle: ${SHELL##*/} PURO (o caso da r16 F19) continua não-basenameado e ainda é cabeça-shell
+    // control: PURE ${SHELL##*/} (the r16 F19 case) is still not basenamed and still is a shell head
     assert.equal(bash('echo "git push origin master" | ${SHELL##*/}', REPO_MASTER).decision, 'deny');
   });
 
   it('R17-2: _norm_eqsubst — aspa simples dentro de "..." é literal (não dessincroniza o estado)', () => {
-    // regressão item 2 (FP): um apóstrofo dentro de "..." abria estado de aspa simples e um =( LITERAL
-    // e citado virava <( → echo benigno negado. item 5 (FN): a mesma dessincronia deixava um =( REAL
-    // passar sem virar <(. Guard `and q is None` corrige os dois.
+    // regression item 2 (FP): an apostrophe inside "..." opened single-quote state and a LITERAL
+    // and quoted =( became <( → benign echo denied. item 5 (FN): the same desync let a REAL =(
+    // pass without becoming <(. Guard `and q is None` fixes both.
     assert.equal(bash(`echo "a'b'=(git push origin master)"`, REPO_MASTER).decision, 'allow');
     assert.equal(bash(`echo "it's fine"; sh =(echo 'git push origin master')`, REPO_FEAT).decision, 'deny');
   });
@@ -1820,42 +1820,42 @@ describe('pr-gate — rodada 17 (regressões da r16 + cabeça-shell por expansã
     assert.equal(bash("env $SHELL -c 'git push origin master'", REPO_MASTER).decision, 'deny');
     assert.equal(bash("command $SHELL -c 'git push origin master'", REPO_FEAT).decision, 'deny');
     assert.equal(bash("$SHELL <<< 'git push origin master'", REPO_MASTER).decision, 'deny');
-    // controle: mesmo shell-por-variável após wrapper, corpo benigno, segue liberado
+    // control: same shell-by-variable after wrapper, benign body, remains let through
     assert.equal(bash("env $SHELL -c 'echo hi'", REPO_MASTER).decision, 'allow');
   });
 
   it('R17-4: -c colado (-c\x27cmd\x27 → um só token) tem o corpo recursado', () => {
     assert.equal(bash("bash -c'git push origin master'", REPO_MASTER).decision, 'deny');
-    // controle: -cx é cluster de flags (consome o próximo token), corpo benigno passa
+    // control: -cx is a flag cluster (consumes the next token), benign body passes
     assert.equal(bash("bash -c 'echo ok'", REPO_MASTER).decision, 'allow');
   });
 
   it('R17-5: flags de expansão do zsh ${(f)VAR} não escondem a cabeça-shell', () => {
     assert.equal(bash("${(f)SHELL} -c 'git push origin master'", REPO_FEAT).decision, 'deny');
     assert.equal(bash("echo 'git push origin master' | ${(f)SHELL}", REPO_FEAT).decision, 'deny');
-    // controle: array assoc benigno com flag de expansão não vira falso-positivo
+    // control: benign assoc array with expansion flag does not become a false positive
     assert.equal(bash('typeset -A m; echo ${(k)m}', REPO_MASTER).decision, 'allow');
   });
 
   it('R17-6: heredoc é DADO — =( no corpo não é process-subst (não vira <( e não nega)', () => {
-    // regressão item 13 (FP): _norm_eqsubst rodava antes do strip de heredoc e convertia =( no corpo.
+    // regression item 13 (FP): _norm_eqsubst ran before the heredoc strip and converted =( in the body.
     assert.equal(bash('cat <<EOF\n=(git push origin master)\nEOF', REPO_FEAT).decision, 'allow');
   });
 
   it('R17-lim: limites documentados do parser estático (allow aceito — camada primária é o PR+lv7)', () => {
-    // item 00: `sh "\x27" =(...)` — o "\x27" vira o NOME do script ($0 de sh) e o =(...) é $1: nenhum
-    //      push roda de fato, então allow é correto (a forma canônica `sh =(...)` é negada, r16 F36).
+    // item 00: `sh "\x27" =(...)` — the "\x27" becomes the script NAME ($0 of sh) and =(...) is $1: no
+    //      push actually runs, so allow is correct (the canonical form `sh =(...)` is denied, r16 F36).
     assert.equal(bash(`sh "'" =(echo git push origin master)`, REPO_MASTER).decision, 'allow');
-    // item 08 deixou de ser limite (lv7 rodada 3, 2026-10-05): no `zsh -c`/`bash -c` do Claude Code o $0
-    //      É o shell, então `$0 -c ...` empurra. Parâmetro especial/posicional como comando nega.
+    // item 08 stopped being a limit (lv7 round 3, 2026-10-05): in the `zsh -c`/`bash -c` of Claude Code $0
+    //      IS the shell, so `$0 -c ...` pushes. Special/positional parameter as command denies.
     assert.equal(bash("$0 -c 'git push origin master'", REPO_MASTER).decision, 'deny');
   });
 });
 
-// --- 2026-10-05: cabeça $var e env -S re-analisadas com as MESMAS palavras que o shell executa ---
+// --- 2026-10-05: head $var and env -S re-analyzed with the SAME words that the shell executes ---
 describe('pr-gate — cabeça $var / env -S julgadas como a invocação literal', () => {
-  // [literal, equivalente]. A literal já era negada; o equivalente juntava os args sem shlex.quote,
-  // o corpo do -c virava palavras soltas (`bash -c git push origin master`, corpo `git`) e passava.
+  // [literal, equivalent]. The literal was already denied; the equivalent joined the args without shlex.quote,
+  // the -c body became loose words (`bash -c git push origin master`, body `git`) and passed.
   const PARES = [
     ['bash -c "git push origin master"', 's=bash; $s -c "git push origin master"'],
     ['bash -c "git push origin master"', 's=bash; ${s} -c "git push origin master"'],
@@ -1864,7 +1864,7 @@ describe('pr-gate — cabeça $var / env -S julgadas como a invocação literal'
     ['sh -c "gh pr create --fill"', 's=sh; $s -c "gh pr create --fill"'],
     ['bash -c "git push origin master"', 'env -S bash -c "git push origin master"'],
     ['bash -c "git push origin master"', 'env -Sbash -c "git push origin master"'],
-    // o gate só reproduz o IFS padrão e não decodifica os escapes do env -S: fail-closed
+    // the gate only reproduces the default IFS and does not decode the env -S escapes: fail-closed
     ['git push origin master', 'IFS=:; s=git:push:origin:master; $s'],
     ['git push origin master', "env -S 'git\\_push\\_origin\\_master'"],
   ];
@@ -1892,8 +1892,8 @@ describe('pr-gate — cabeça $var / env -S julgadas como a invocação literal'
   });
 });
 
-// --- 2026-10-05: orçamento de tempo. settings.json roda o hook com timeout 5 s e hook morto por
-// timeout NÃO bloqueia; linha longa (subprocesso git por segmento) passava disso. ---
+// --- 2026-10-05: time budget. settings.json runs the hook with timeout 5 s and a hook killed by
+// timeout does NOT block; long line (git subprocess per segment) went past that. ---
 describe('pr-gate — orçamento de tempo interno (fail-closed antes do timeout do harness)', () => {
   function rodaCom(env, command, cwd) {
     limpaSentinel();
@@ -1904,8 +1904,8 @@ describe('pr-gate — orçamento de tempo interno (fail-closed antes do timeout 
       env: { ...process.env, ...env },
     });
     const ms = Date.now() - t0;
-    // morto por sinal / RC != 0 / traceback = erro NÃO-bloqueante no harness: é a falha que o
-    // orçamento existe pra evitar, não pode virar "allow" silencioso aqui
+    // killed by signal / RC != 0 / traceback = NON-blocking error in the harness: it is the failure the
+    // budget exists to avoid, it cannot become a silent "allow" here
     assert.equal(r.signal, null, `morto por ${r.signal}`);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stderr, '');
@@ -1914,9 +1914,9 @@ describe('pr-gate — orçamento de tempo interno (fail-closed antes do timeout 
     return { decision: o.permissionDecision, reason: o.permissionDecisionReason ?? '', ms };
   }
   const repete = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('; ');
-  // A linha lenta só estoura se cada subprocesso git custar o bastante: no macOS (~6 ms por chamada)
-  // passa dos 3.5 s, no runner Linux do CI (~2 ms) terminava antes e dava allow. Um git que dorme 10 ms
-  // antes do git real torna o estouro determinístico, e cada chamada fica longe do timeout de 2 s.
+  // The slow line only blows the budget if each git subprocess costs enough: on macOS (~6 ms per call)
+  // it goes past 3.5 s, on the Linux CI runner (~2 ms) it finished earlier and gave allow. A git that sleeps 10 ms
+  // before the real git makes the overrun deterministic, and each call stays far from the 2 s timeout.
   const GIT_REAL = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   const binLento = join(SANDBOX, 'git-10ms');
   mkdirSync(binLento, { recursive: true });
@@ -1925,18 +1925,18 @@ describe('pr-gate — orçamento de tempo interno (fail-closed antes do timeout 
   const GIT_10MS = { PATH: `${binLento}:${process.env.PATH}` };
 
   it('linha longa normal fica rápida e com a mesma decisão (git_out memoizado)', () => {
-    // sem memo: ~10 s (3 subprocessos git por `git push`), estourava o orçamento
+    // no memo: ~10 s (3 git subprocesses per `git push`), blew the budget
     const ok = rodaCom({}, repete(150, () => 'git push'), REPO_FEAT);
     assert.equal(ok.decision, 'allow', ok.reason);
     assert.ok(ok.ms < 3500, `levou ${ok.ms} ms`);
-    // e a linha é analisada ATÉ O FIM a tempo: o push em master no último segmento é o que nega
+    // and the line is analyzed UNTIL THE END in time: the push to master in the last segment is what denies
     const fim = rodaCom({}, repete(150, () => 'git push') + '; git push origin master', REPO_FEAT);
     assert.equal(fim.decision, 'deny');
     assert.match(fim.reason, /Push direto em 'master'/);
   });
 
   it('análise que passa do orçamento nega fail-closed antes dos 5 s do harness', () => {
-    // -c distinto por segmento: cada um é um subprocesso git que o memo não reaproveita
+    // distinct -c per segment: each one is a git subprocess that the memo does not reuse
     const r = rodaCom(GIT_10MS, repete(1500, (i) => `git -c alias.z${i}=log status`), REPO_FEAT);
     assert.equal(r.decision, 'deny');
     assert.match(r.reason, /orcamento de tempo/);
@@ -1952,15 +1952,15 @@ describe('pr-gate — orçamento de tempo interno (fail-closed antes do timeout 
     for (const v of ['0', '-1', 'abc', 'nan', 'inf', '99']) {
       assert.equal(rodaCom({ PR_GATE_BUDGET_S: v }, 'git push', REPO_FEAT).decision, 'allow', v);
     }
-    // `0` desligaria o setitimer: tem que cair no teto padrão e negar a linha lenta mesmo assim
+    // `0` would turn off the setitimer: it must fall back to the default ceiling and deny the slow line anyway
     const lenta = rodaCom({ ...GIT_10MS, PR_GATE_BUDGET_S: '0' }, repete(1500, (i) => `git -c alias.z${i}=log status`), REPO_FEAT);
     assert.match(lenta.reason, /orcamento de tempo/);
     assert.ok(lenta.ms < 4800, `levou ${lenta.ms} ms`);
   });
 
   it('timer pendente não mata o processo DEPOIS do deny (lv7 T1: SIGALRM na finalização = rc -14)', () => {
-    // só baixar a flag deixava o ITIMER correndo: análise que acabava pouco antes do teto imprimia o
-    // deny e morria por SIGALRM na saída do interpretador -> harness descarta o JSON. ~90% a 2 ms.
+    // just lowering the flag left the ITIMER running: an analysis that ended just before the ceiling printed the
+    // deny and died by SIGALRM at interpreter exit -> the harness discards the JSON. ~90% at 2 ms.
     for (let i = 0; i < 10; i++) {
       assert.equal(rodaCom({ PR_GATE_BUDGET_S: '0.002' }, 'git push origin master', REPO_FEAT).decision, 'deny');
     }
@@ -2004,20 +2004,20 @@ describe('pr-gate — branch vem do dir do COMANDO, não da sessão (D1)', () =>
   });
 
   it('dir indeterminado mantém o último resolvido, não volta pra sessão', () => {
-    // Sem nenhum cd resolvido antes, o dir é o da sessão.
+    // Without any cd resolved before, the dir is the session one.
     assert.equal(bash('cd /nao/existe/mesmo && git push', REPO_MASTER).decision, 'deny');
     assert.equal(bash('cd $UM_DIR_QUALQUER && git push', REPO_MASTER).decision, 'deny');
-    // Com um cd resolvido antes, ele PERMANECE. No bash real `cd A ; cd /nao/existe`
-    // deixa o shell em A (o `;` não aborta), e o push acontece em master — resetar
-    // pro cwd da sessão aqui liberava o push achando que estava em feat/x.
+    // With a cd resolved before, it STAYS. In real bash `cd A ; cd /nao/existe`
+    // leaves the shell in A (the `;` does not abort), and the push happens on master — resetting
+    // to the session cwd here let the push through thinking it was on feat/x.
     assert.equal(bash(`cd ${REPO_MASTER} ; cd /nao/existe ; git push`, REPO_FEAT).decision, 'deny');
     assert.equal(bash(`cd ${REPO_MASTER} ; cd $NAO_EXPANDIDO ; git push`, REPO_FEAT).decision, 'deny');
-    // Push com destino indeterminado NEGA: `pushd`/`cd $VAR`/`cd -` só o shell
-    // resolve, e errar pro lado do falso positivo é melhor que push mudo em main.
+    // Push with undetermined destination DENIES: `pushd`/`cd $VAR`/`cd -` only the shell
+    // resolves, and erring on the false positive side is better than a silent push to main.
     assert.equal(bash(`cd ${REPO_FEAT} ; cd /nao/existe ; git push`, REPO_MASTER).decision, 'deny');
     assert.equal(bash(`pushd ${REPO_MASTER} && git push origin`, REPO_FEAT).decision, 'deny');
     assert.equal(bash('popd && git push', REPO_FEAT).decision, 'deny');
-    // Com refspec explícito o destino é conhecido: volta a valer o ref.
+    // With an explicit refspec the destination is known: the ref applies again.
     assert.equal(bash(`cd $VAR ; git push origin feat/x`, REPO_MASTER).decision, 'allow');
   });
 
@@ -2038,10 +2038,10 @@ describe('pr-gate — branch vem do dir do COMANDO, não da sessão (D1)', () =>
 });
 
 describe('pr-gate — gh repo create --push é negado sempre', () => {
-  // O gh cria o remoto e empurra o HEAD do --source (`git push --set-upstream <r> HEAD`; `--mirror`
-  // se bare) por um git que o guard do `git` nunca vê. O alvo depende de HEAD/cd/env/pflag, que o
-  // gate só aproxima — cada rodada de review achou um jeito de o branch real ser master. Nega em
-  // qualquer branch; o caminho é criar sem --push e `git push -u origin <tipo>/<x>`.
+  // gh creates the remote and pushes the HEAD of --source (`git push --set-upstream <r> HEAD`; `--mirror`
+  // if bare) through a git that the `git` guard never sees. The target depends on HEAD/cd/env/pflag, which the
+  // gate only approximates — each review round found a way for the real branch to be master. Denies on
+  // any branch; the path is to create without --push and `git push -u origin <tipo>/<x>`.
   const RC = 'gh repo create x --private --source . --push';
 
   it('nega com --push em qualquer branch; sem --push libera', () => {
@@ -2059,7 +2059,7 @@ describe('pr-gate — gh repo create --push é negado sempre', () => {
     ]) {
       assert.equal(bash(cmd, REPO_MASTER).decision, 'allow', cmd);
     }
-    // o caminho que a mensagem manda segue livre
+    // the path that the message points to remains free
     assert.equal(bash('git push -u origin feat/x', REPO_FEAT).decision, 'allow');
   });
 
@@ -2068,11 +2068,11 @@ describe('pr-gate — gh repo create --push é negado sempre', () => {
       'gh repo new x -s . --push',
       'gh repo create x --source . --push=true',
       'gh repo create x --source . --push=1',
-      'gh repo create x --push',                  // sem --source o gh recusa; o gate nega antes
-      'gh repo create x -d -s --push',            // pflag: -d come "-s", --push vale
-      'gh repo create x -d -- --push',            // `--` é o VALOR do -d, não terminador
-      'gh repo create x -d --push',               // super-aproxima: descrição "--push" também nega
-      `gh repo create x --source ${BASE} --push`, // fora de repo
+      'gh repo create x --push',                  // without --source gh refuses; the gate denies first
+      'gh repo create x -d -s --push',            // pflag: -d eats "-s", --push applies
+      'gh repo create x -d -- --push',            // `--` is the VALUE of -d, not a terminator
+      'gh repo create x -d --push',               // super-approximates: description "--push" also denies
+      `gh repo create x --source ${BASE} --push`, // outside a repo
     ]) {
       assert.equal(bash(cmd, REPO_FEAT).decision, 'deny', cmd);
     }
@@ -2085,14 +2085,14 @@ describe('pr-gate — gh repo create --push é negado sempre', () => {
       'F=--push; gh repo create x --source . $F',
       'gh repo create x --source . ${P:---push}',
       'set -- --push; gh repo create x --source . "$@"',
-      'gh repo create $NOME --private',           // falso positivo aceito: use literal
+      'gh repo create $NOME --private',           // accepted false positive: use literal
       'V=create; gh repo $V x --source . --push',
       'gh repo $(echo create) x --source . --push',
       'gh repo [c]reate x --source . --push',
     ]) {
       assert.equal(bash(c, REPO_FEAT).decision, 'deny', c);
     }
-    // espaço no token = estava entre aspas: glob não expande, não é ambíguo
+    // space in the token = was inside quotes: glob does not expand, not ambiguous
     assert.equal(bash('gh repo create x -d "Is it ok?" --source .', REPO_FEAT).decision, 'allow');
   });
 
@@ -2104,8 +2104,8 @@ describe('pr-gate — gh repo create --push é negado sempre', () => {
       `env ${RC}`,
       `cd ${REPO_FEAT} && ${RC}`,
       `eval "${RC}"`,
-      '$GH repo create x --source . --push',      // nome do comando vem de expansão
-      'echo y | xargs gh repo create x --private', // stdin pode anexar --push
+      '$GH repo create x --source . --push',      // command name comes from expansion
+      'echo y | xargs gh repo create x --private', // stdin may append --push
       `echo --push | xargs env gh repo create n --public --source=${REPO_FEAT}`,
       `echo --push | xargs nice gh repo create n --public --source=${REPO_FEAT}`,
     ]) {
@@ -2133,23 +2133,23 @@ describe('pr-gate — xargs com wrapper e branch_mut (rodada do gh repo create)'
     ]) {
       assert.equal(bash(`${antes} && git push`, REPO_FEAT).decision, 'deny', antes);
     }
-    // leitura não marca
+    // reading does not mark
     assert.equal(bash('git symbolic-ref --short HEAD && git push', REPO_FEAT).decision, 'allow');
     assert.equal(bash('git branch --list && git push', REPO_FEAT).decision, 'allow');
   });
 });
 
 describe('pr-gate — cd/env/HEAD só valem adiante se o shell CERTAMENTE os executou (lv7 2026-10-04)', () => {
-  // Gaps da auditoria lv7: cada um liberava enquanto o shell real empurrava main/master.
-  // A regra é fail-closed: o que o gate não prova que o shell executou vira destino incerto.
+  // Gaps from the lv7 audit: each one let through while the real shell pushed main/master.
+  // The rule is fail-closed: what the gate does not prove the shell executed becomes an uncertain destination.
   const RC = 'gh repo create n --private --source . --push';
   const M = REPO_MASTER;
   const F = REPO_FEAT;
   const CDP_M = criaRepo('cdp-master', 'master');
   const CDP_F = criaRepo('cdp-feat', 'feat/x');
-  mkdirSync(join(CDP_F, 'cdp-master'));      // homônimo do repo em master, dentro do repo em feature
+  mkdirSync(join(CDP_F, 'cdp-master'));      // namesake of the repo on master, inside the repo on feature
   mkdirSync(join(CDP_F, 'sub'));
-  symlinkSync(join(CDP_F, 'sub'), join(CDP_M, 'l'));   // CDP_M/l/.. : lógico = CDP_M, físico = CDP_F
+  symlinkSync(join(CDP_F, 'sub'), join(CDP_M, 'l'));   // CDP_M/l/.. : logical = CDP_M, physical = CDP_F
 
   const comEnv = (command, cwd, env) => {
     limpaSentinel();
@@ -2171,7 +2171,7 @@ describe('pr-gate — cd/env/HEAD só valem adiante se o shell CERTAMENTE os exe
       `if false; then cd ${F}; fi; git push`,
       `while false; do cd ${F}; done; git push`,
       `f() { cd ${F}; }; git push`,
-      `env cd ${F} && git push`,        // /usr/bin/cd roda num filho: o shell não sai do lugar
+      `env cd ${F} && git push`,        // /usr/bin/cd runs in a child: the shell does not move
       `nice cd ${F} && git push`,
       `(cd ${F}); ${RC}`,
       `false && cd ${F}; ${RC}`,
@@ -2184,41 +2184,41 @@ describe('pr-gate — cd/env/HEAD só valem adiante se o shell CERTAMENTE os exe
   it('1 (FP): cd em posição certa continua valendo — sequência, cadeia de &&, subshell por dentro', () => {
     for (const c of [
       `cd ${F} && git push`,
-      `cd ${F} >/dev/null 2>&1 && git push`,          // 2>&1 é redirecionamento, não background
-      `git status && cd ${F} && git push`,            // dentro da cadeia de && o cd rodou
+      `cd ${F} >/dev/null 2>&1 && git push`,          // 2>&1 is a redirect, not background
+      `git status && cd ${F} && git push`,            // inside the && chain the cd ran
       `cd ${F} || exit 1; git push`,
       `(cd ${F} && git push)`,
       `cd ${F} && git push 2>&1 | tail -5`,
       `cd ${F} && { git add .; git push; }`,
       `cd ${F} && for f in a b; do echo $f; done && git push`,
-      `cd $X; cd ${F} && git push`,                   // cd absoluto em posição certa volta a ser certo
+      `cd $X; cd ${F} && git push`,                   // absolute cd in the right position is right again
     ]) {
       assert.equal(bash(c, M).decision, 'allow', c);
     }
     assert.equal(bash(`git status && cd ${F} && git push; git push`, M).decision, 'deny',
       'depois do ; a cadeia acabou: o shell chega ali com OU sem o cd');
     assert.equal(bash('command -v cd && git push', F).decision, 'allow');
-    assert.equal(bash('command -v cd && git push', M).decision, 'deny');   // lookup não muda o dir
+    assert.equal(bash('command -v cd && git push', M).decision, 'deny');   // lookup does not change the dir
   });
 
   it('1: CDPATH (da linha ou do ambiente) e `..` por symlink: o cd do shell não é o realpath do hook', () => {
     for (const c of [
-      `CDPATH=${BASE} cd cdp-master && git push`,     // bash acha BASE/cdp-master ANTES do cwd
+      `CDPATH=${BASE} cd cdp-master && git push`,     // bash finds BASE/cdp-master BEFORE the cwd
       `export CDPATH=${BASE}; cd cdp-master && git push`,
-      `cd ${CDP_M}/l/.. && git push`,                 // lógico: CDP_M (master)
+      `cd ${CDP_M}/l/.. && git push`,                 // logical: CDP_M (master)
       `cd ${CDP_M}/l && cd .. && git push`,
       `git -C ${CDP_M}/l/.. push`,
       `cd ${CDP_M}/l/.. && ${RC}`,
-      'cd a b && git push',                           // zsh: `cd velho novo` troca no $PWD
-      'pushd && git push',                            // troca o topo da pilha
+      'cd a b && git push',                           // zsh: `cd velho novo` swaps in $PWD
+      'pushd && git push',                            // swaps the top of the stack
     ]) {
       assert.equal(bash(c, CDP_F).decision, 'deny', c);
     }
     assert.equal(comEnv('cd cdp-master && git push', CDP_F, { CDPATH: BASE }), 'deny');
-    // sem CDPATH, ou com ./ explícito, o relativo é do cwd mesmo
+    // without CDPATH, or with explicit ./, the relative is of the cwd anyway
     assert.equal(comEnv('cd cdp-master && git push', CDP_F, { CDPATH: '' }), 'allow');
     assert.equal(bash(`CDPATH=${BASE} cd ./cdp-master && git push`, CDP_F).decision, 'allow');
-    assert.equal(bash(`cd ${CDP_F}/sub && cd .. && git push`, CDP_M).decision, 'allow');   // sem symlink no caminho
+    assert.equal(bash(`cd ${CDP_F}/sub && cd .. && git push`, CDP_M).decision, 'allow');   // no symlink in the path
   });
 
   it('2: a incerteza do dir atravessa a recursão (eval, find -exec, env -S, bash -c)', () => {
@@ -2227,8 +2227,8 @@ describe('pr-gate — cd/env/HEAD só valem adiante se o shell CERTAMENTE os exe
       `M=${M}; cd $M && find . -maxdepth 0 -exec git push ';'`,
       `M=${M}; cd $M && env -S 'git push'`,
       `M=${M}; cd $M && bash -c 'git push'`,
-      `find ${M} -name a.txt -execdir git push ';'`,   // -execdir roda no dir de cada achado
-      'cd $X; git -C . push',                          // `.` relativo herda a base incerta
+      `find ${M} -name a.txt -execdir git push ';'`,   // -execdir runs in the dir of each finding
+      'cd $X; git -C . push',                          // `.` relative inherits the uncertain base
     ]) {
       assert.equal(bash(c, F).decision, 'deny', c);
     }
@@ -2243,7 +2243,7 @@ describe('pr-gate — cd/env/HEAD só valem adiante se o shell CERTAMENTE os exe
     ]) {
       assert.equal(bash(c, F).decision, 'deny', c);
     }
-    assert.equal(bash(`bash -c 'cd ${M}'; git push`, F).decision, 'allow');   // cd do filho morre com ele
+    assert.equal(bash(`bash -c 'cd ${M}'; git push`, F).decision, 'allow');   // the cd of the child dies with it
   });
 
   it('3: atribuição por declare/typeset/read/printf -v/${:=}/nameref e `export X` sem valor', () => {
@@ -2269,7 +2269,7 @@ describe('pr-gate — cd/env/HEAD só valem adiante se o shell CERTAMENTE os exe
   });
 
   it('3: GIT_DIR que talvez não chegue no git (sem export, prefixo de outro comando, condicional) é incerto', () => {
-    // antes o gate resolvia em F e liberava; o git real, sem a var, empurrava o master do cwd
+    // before, the gate resolved in F and let through; the real git, without the var, pushed the master of the cwd
     for (const c of [
       `GIT_DIR=${F}/.git; git push`,
       `GIT_DIR=${F}/.git true; git push`,
@@ -2279,13 +2279,13 @@ describe('pr-gate — cd/env/HEAD só valem adiante se o shell CERTAMENTE os exe
     ]) {
       assert.equal(bash(c, M).decision, 'deny', c);
     }
-    // exportado com certeza continua resolvendo onde o git vai ler
+    // surely exported still resolves where git will read
     for (const c of [
       `export GIT_DIR=${F}/.git; git push`,
       `GIT_DIR=${F}/.git; export GIT_DIR; git push`,
       `declare -x GIT_DIR=${F}/.git; git push`,
       `GIT_DIR=${F}/.git git push`,
-      'GIT_EDITOR=true git rebase --continue && git push origin feat/x',   // carrier booleano não vira comando
+      'GIT_EDITOR=true git rebase --continue && git push origin feat/x',   // boolean carrier does not become a command
     ]) {
       assert.equal(bash(c, M).decision, 'allow', c);
     }
@@ -2307,9 +2307,9 @@ describe('pr-gate — cd/env/HEAD só valem adiante se o shell CERTAMENTE os exe
       'cp /tmp/h "$G/HEAD" && git push',
       'printf x > "$(git rev-parse --git-dir)/HEAD" && git push',
       'cd .git && printf x > HEAD && cd .. && git push',
-      "exec 3>.git/HEAD; echo 'ref: refs/heads/master' >&3; git push",   // segmento só de redirecionamento
+      "exec 3>.git/HEAD; echo 'ref: refs/heads/master' >&3; git push",   // redirect-only segment
       "exec 3<>.git/HEAD && echo 'ref: refs/heads/master' >&3 && git push",
-      ">.git/HEAD echo 'ref: refs/heads/master' && git push",              // redirecionamento antes da cabeça
+      ">.git/HEAD echo 'ref: refs/heads/master' && git push",              // redirect before the head
       `python3 -c "open('.git/HEAD','w')" && git push`,
       'git config --file .git/config push.default matching && git push',
       'echo $(git checkout master) && git push',
@@ -2325,7 +2325,7 @@ describe('pr-gate — cd/env/HEAD só valem adiante se o shell CERTAMENTE os exe
     for (const c of [
       'cat .gitignore && ls .github && git push',
       'echo ok > notas.txt && git push',
-      "printf 'ref: refs/heads/master\\n' > .git/HEAD && git push origin feat/x",   // refspec explícito manda
+      "printf 'ref: refs/heads/master\\n' > .git/HEAD && git push origin feat/x",   // explicit refspec rules
     ]) {
       assert.equal(bash(c, F).decision, 'allow', c);
     }
@@ -2337,7 +2337,7 @@ describe('pr-gate — cd/env/HEAD só valem adiante se o shell CERTAMENTE os exe
       `cd ${M} && git -C $PWD push`,
       `HOME=${M}; cd ~ && git push`,
       `HOME=${M} cd && git push`,
-      'gh repo create x --source=~ --push',          // `~` depois de `=` chega literal no gh
+      'gh repo create x --source=~ --push',          // `~` after `=` arrives literal in gh
     ]) {
       assert.equal(bash(c, F).decision, 'deny', c);
     }
@@ -2354,7 +2354,7 @@ describe('pr-gate — cd/env/HEAD só valem adiante se o shell CERTAMENTE os exe
 });
 
 describe('pr-gate — lv7 rodada 2 (2026-10-05): fechamento falso, ${…}, unset/env -u, nome dinâmico, heredoc, executores', () => {
-  // Achados do review adversarial do fix anterior: cada um liberava e o shell real empurrava master.
+  // Findings of the adversarial review of the previous fix: each one let through and the real shell pushed master.
   const RC = 'gh repo create n --private --source . --push';
   const M = REPO_MASTER;
   const F = REPO_FEAT;
@@ -2364,7 +2364,7 @@ describe('pr-gate — lv7 rodada 2 (2026-10-05): fechamento falso, ${…}, unset
       `if false; then :; 'fi'; cd ${F}; fi; git push`,
       `if false; then :; \\fi; cd ${F}; fi; git push`,
       `while false; do :; "done"; cd ${F}; done; git push`,
-      `if false; then :; end; cd ${F}; fi; git push`,       // `end` é comando comum no bash
+      `if false; then :; end; cd ${F}; fi; git push`,       // `end` is a common command in bash
       `if false; then :; 'fi'; cd ${F}; fi; ${RC}`,
     ]) {
       assert.equal(bash(c, M).decision, 'deny', c);
@@ -2374,8 +2374,8 @@ describe('pr-gate — lv7 rodada 2 (2026-10-05): fechamento falso, ${…}, unset
   it('${…} é UMA palavra: `;`/newline do default não separam comandos, e o default na cabeça roda', () => {
     for (const [c, cwd] of [
       [`echo \${x:-;cd ${F};:} && git push`, M],
-      ['${x:-git push origin master\n}', F],                 // o HEAD negava; a divisão por segmento perdia
-      ['${x:-git\npush origin master}', M],                  // word-split do bash junta as linhas
+      ['${x:-git push origin master\n}', F],                 // the HEAD denied; the split by segment lost
+      ['${x:-git\npush origin master}', M],                  // bash word-split joins the lines
     ]) {
       assert.equal(bash(c, cwd).decision, 'deny', JSON.stringify(c));
     }
@@ -2392,9 +2392,9 @@ describe('pr-gate — lv7 rodada 2 (2026-10-05): fechamento falso, ${…}, unset
       `export GIT_DIR=${F}/.git; export -n GIT_DIR; git push`,
       `declare -x GIT_DIR=${F}/.git; declare +x GIT_DIR; git push`,
       `typeset -x GIT_DIR=${F}/.git; typeset +x GIT_DIR; git push`,
-      `export GIT_DIR=${F}/.git; sudo git push`,            // env_reset do sudo
+      `export GIT_DIR=${F}/.git; sudo git push`,            // sudo env_reset
       `X=cd; unset X; $X ${F}; git push`,
-      `GIT_DIR=${F}/.git eval 'git push'`,                  // prefixo de builtin especial: talvez não chega
+      `GIT_DIR=${F}/.git eval 'git push'`,                  // special builtin prefix: may not arrive
     ]) {
       assert.equal(bash(c, M).decision, 'deny', c);
     }
@@ -2424,7 +2424,7 @@ describe('pr-gate — lv7 rodada 2 (2026-10-05): fechamento falso, ${…}, unset
       assert.equal(bash(c, F).decision, 'deny', c);
     }
     for (const c of [
-      "sed -i 's/a*/b/' notas.txt && git push",              // * entre aspas é do sed, não glob
+      "sed -i 's/a*/b/' notas.txt && git push",              // * inside quotes belongs to sed, not a glob
       'git ls-files -z | xargs -0 git add && git push',
     ]) {
       assert.equal(bash(c, F).decision, 'allow', c);
@@ -2438,15 +2438,15 @@ describe('pr-gate — lv7 rodada 2 (2026-10-05): fechamento falso, ${…}, unset
       ['echo $((1<<EOF))\ngit push origin master\nEOF', F],
       ['echo ${x:-<<EOF}\ngit push origin master\nEOF', F],
       ['cat <<END-1\nx\nEND-1\ngit push origin master', F],
-      [`cat <<A <<B\nA\ncd ${F}\nB\ngit push`, M],          // o 2º corpo também é dado
-      [`cat <<EOF\n  EOF\ncd ${F}\nEOF\ngit push`, M],       // `  EOF` não fecha
+      [`cat <<A <<B\nA\ncd ${F}\nB\ngit push`, M],          // the 2nd body is also data
+      [`cat <<EOF\n  EOF\ncd ${F}\nEOF\ngit push`, M],       // `  EOF` does not close
       [`echo "$(echo '"')"; git push origin master`, F],
-      [': $(cat <<EOF\nx\nEOF)\ngit push origin master', F],   // bash fecha heredoc + $( ) no `EOF)`
+      [': $(cat <<EOF\nx\nEOF)\ngit push origin master', F],   // bash closes heredoc + $( ) at `EOF)`
       ["git commit -m \"$(cat <<'EOF'\nfix: don't \"x\"\nEOF\n)\" && git push origin master", F],
     ]) {
       assert.equal(bash(c, cwd).decision, 'deny', JSON.stringify(c));
     }
-    // o padrão de commit do Claude Code (aspa e apóstrofo no corpo) segue liberado
+    // the Claude Code commit pattern (quote and apostrophe in the body) remains let through
     for (const c of [
       "git commit -m \"$(cat <<'EOF'\nfix: don't break \"x\"\n\nCo-Authored-By: y <y@y>\nEOF\n)\" && git push",
       "git commit -m \"$(cat <<'EOF'\nfix: it's ok\nEOF\n)\" && git push origin feat/x",
@@ -2460,7 +2460,7 @@ describe('pr-gate — lv7 rodada 2 (2026-10-05): fechamento falso, ${…}, unset
       [`env -C ${M} git push`, F],
       [`env --chdir=${M} git push`, F],
       ["trap 'git push origin master' EXIT", F],
-      [`trap 'cd ${M}' DEBUG; git push`, F],                // DEBUG roda antes do push
+      [`trap 'cd ${M}' DEBUG; git push`, F],                // DEBUG runs before the push
       ["gh alias set mk 'pr create' && gh mk", F],
       ['/opt/x/git-core/git-push origin master', F],
       ['git --exec-path=/tmp/x push origin feat/x', F],
@@ -2480,7 +2480,7 @@ describe('pr-gate — lv7 rodada 2 (2026-10-05): fechamento falso, ${…}, unset
       'xcrun git push origin master',
       'watch git push origin master',
       'script -q /dev/null git push origin master',
-      'direnv exec . git push origin feat/x',               // .envrc pode trazer GIT_DIR/carrier
+      'direnv exec . git push origin feat/x',               // .envrc may bring GIT_DIR/carrier
     ]) {
       assert.equal(bash(c, F).decision, 'deny', c);
     }
@@ -2496,7 +2496,7 @@ describe('pr-gate — lv7 rodada 2 (2026-10-05): fechamento falso, ${…}, unset
       ['GIT_AUTHOR_NAME=x git commit -m y && git push', F],
       ['GIT_TERMINAL_PROMPT=0 git fetch && git push', F],
       ['HOME=/tmp git status; git push', F],
-      [`! export GIT_DIR=${F}/.git; git push origin HEAD`, M],   // `!` só inverte o status
+      [`! export GIT_DIR=${F}/.git; git push origin HEAD`, M],   // `!` only inverts the status
       [`X=cd; $X ${F}; git push`, M],
     ]) {
       assert.equal(bash(c, cwd).decision, 'allow', c);
@@ -2514,7 +2514,7 @@ describe('pr-gate — lv7 rodada 2 (2026-10-05): fechamento falso, ${…}, unset
 });
 
 describe('pr-gate — lv7 rodada 3 (2026-10-05): heredoc ambíguo, flag agrupada, var invisível como comando, FP de escrita', () => {
-  // Achados da verificação da rodada 2: cada um liberava e o bash/zsh real empurrava master.
+  // Findings of the round 2 verification: each one let through and the real bash/zsh pushed master.
   const M = REPO_MASTER;
   const F = REPO_FEAT;
 
@@ -2534,27 +2534,27 @@ describe('pr-gate — lv7 rodada 3 (2026-10-05): heredoc ambíguo, flag agrupada
 
   it('heredoc em $( )/<( )/>( ) que bash e zsh fecham diferente nega', () => {
     for (const c of [
-      'echo $(cat <<EOF)\ngit push origin master',           // zsh: `)` fecha, corpo vazio, a linha roda
+      'echo $(cat <<EOF)\ngit push origin master',           // zsh: `)` closes, empty body, the line runs
       'echo $(<<EOF)\ngit push origin master',
       '<(<<EOF)\ngit push origin master',
       'cat <(cat <<EOF)\ngit push origin master',
       'cat >(cat <<EOF)\ngit push origin master',
       '=(\n<<EOF)\ngit push origin master',
-      'echo $(cat <<EOF\nx\nEOF ); git push origin master',    // bash 5: `EOF )` fecha
+      'echo $(cat <<EOF\nx\nEOF ); git push origin master',    // bash 5: `EOF )` closes
       'echo $(cat <<EOF\nx\nEOF\t)\ngit push origin master',
       'echo $(cat <<EOF\nx\nEOFX)\ngit push origin master\nEOF\n)',
-      'echo $(cat <<EOF\nx)\ngit push origin master\nEOF\n)',  // bash 3.2 (/bin/sh): fecha no `x)`
-      '<(]=(<<EOF); git push origin master',                 // zsh: `]=(..)` é glob, `<<` não abre
+      'echo $(cat <<EOF\nx)\ngit push origin master\nEOF\n)',  // bash 3.2 (/bin/sh): closes at `x)`
+      '<(]=(<<EOF); git push origin master',                 // zsh: `]=(..)` is a glob, `<<` does not open
       '<<-EOF(!\n${\n=(}!; git push origin master',
-      '<<-EOFif true; then=(<<EOF)\n git push origin master', // bash: erro de sintaxe e RODA a linha 2
+      '<<-EOFif true; then=(<<EOF)\n git push origin master', // bash: syntax error and RUNS line 2
       '$(cd sub\\((((fi<<EOF)<<-EOF; git push origin master',
-      'x && ;\\:-=(; git push origin master',                 // `=(` no meio da palavra é glob no zsh
+      'x && ;\\:-=(; git push origin master',                 // `=(` in the middle of the word is a glob in zsh
     ]) {
       assert.equal(bash(c, M).decision, 'deny', JSON.stringify(c));
     }
     for (const c of [
       'git commit -m "$(cat <<\'EOF\'\nfix(x): 1) item, don\'t\n\nCo-Authored-By: X\nEOF\n)" && git push',
-      'git commit -m "$(cat <<EOF\nmsg\nEOF)" && git push',      // `EOF)` colado: o bash fecha ali
+      'git commit -m "$(cat <<EOF\nmsg\nEOF)" && git push',      // `EOF)` glued: bash closes there
       'git status && echo $((1 << 2)) && git push',
       'x=$(cat <<\'EOF\'\na (b) \'c\'\nEOF\n); echo "$x"; git push',
     ]) {
@@ -2564,8 +2564,8 @@ describe('pr-gate — lv7 rodada 3 (2026-10-05): heredoc ambíguo, flag agrupada
 
   it('continuação e comentário: corpo citado é cru, `#$\'` comentado não abre ANSI-C', () => {
     for (const c of [
-      "cat <<'EOF'\nfoo\\\nEOF\ngit push origin master",      // citado: `\\<LF>` não junta, o EOF fecha
-      'cat <<EOF\nEO\\\nF\ngit push origin master\nEOF',      // não-citado: junta, `EO\\<LF>F` fecha
+      "cat <<'EOF'\nfoo\\\nEOF\ngit push origin master",      // quoted: `\\<LF>` does not join, the EOF closes
+      'cat <<EOF\nEO\\\nF\ngit push origin master\nEOF',      // unquoted: joins, `EO\\<LF>F` closes
       "#$'\ngit push origin master",
       "#${$'\ngit push origin master",
       "#<<EOF${$'&&)${\ngit push origin master",
@@ -2594,8 +2594,8 @@ describe('pr-gate — lv7 rodada 3 (2026-10-05): heredoc ambíguo, flag agrupada
     }
     assert.equal(bash(`sudo -nD ${M} git push`, F).decision, 'deny');
     assert.equal(bash(`env -vC${M} git push`, F).decision, 'deny');
-    // -u leva `i`: X é o comando. Sem o -i, git seria a cabeça e o motivo seria push em master; X
-    // como wrapper desconhecido que roda git push nega pelo catch-all (lv7 T2 item 4)
+    // -u takes `i`: X is the command. Without -i, git would be the head and the reason would be push to master; X
+    // as an unknown wrapper that runs git push denies by the catch-all (lv7 T2 item 4)
     const ui = bash('env -ui X git push origin master', M);
     assert.equal(ui.decision, 'deny');
     assert.match(ui.reason, /wrapper desconhecido/, '-u leva `i`: X é o comando');
@@ -2653,7 +2653,7 @@ describe('pr-gate — lv7 rodada 3 (2026-10-05): heredoc ambíguo, flag agrupada
       'read G; cp evil $G/HEAD; git push',
       'cp evil $(echo .git)/HEAD; git push',
       'cp /tmp/h "$G/HEAD" && git push',
-      'cp evil "it\'s $G/HEAD"; git push',                   // aspa simples entre "..." é literal
+      'cp evil "it\'s $G/HEAD"; git push',                   // single quote between "..." is literal
       'for f in .git; do cp evil "$f/HEAD"; done; git push',
       'xxd -r evil .git/HEAD; git push',
     ]) {
@@ -2663,8 +2663,8 @@ describe('pr-gate — lv7 rodada 3 (2026-10-05): heredoc ambíguo, flag agrupada
 });
 
 describe('pr-gate — lv7 rodada 4 (2026-10-05): leitura do bash 3.2, for, env da linha, pré-processamento, cabeça', () => {
-  // Achados da verificação da rodada 3: cada um liberava e o bash 5/3.2/zsh real empurrava master
-  // (ou, com cwd F, punha HEAD em master antes do push implícito).
+  // Findings of the round 3 verification: each one let through and the real bash 5/3.2/zsh pushed master
+  // (or, with cwd F, put HEAD on master before the implicit push).
   const M = REPO_MASTER;
   const F = REPO_FEAT;
   const nega = (cs, cwd) => { for (const c of cs) assert.equal(bash(c, cwd).decision, 'deny', JSON.stringify(c)); };
@@ -2677,7 +2677,7 @@ describe('pr-gate — lv7 rodada 4 (2026-10-05): leitura do bash 3.2, for, env d
       'cat >(<<EOF\n)"\nEOF\n);git push origin master',
     ], M);
     libera([
-      // texto do corpo citado que fala de heredoc não é lido como shell (o 3.2 também não o vê)
+      // quoted body text that talks about heredoc is not read as shell (3.2 does not see it either)
       'git commit -m "$(cat <<\'EOF\'\nfix: $(cat <<EOF) was ambiguous\nEOF\n)" && git push',
       'git commit -m "$(cat <<\'EOF\'\nfix: `foo(<<EOF)` and `bash` or `sh`\nEOF\n)" && git push',
       'arr=($(cat <<EOF\na\nEOF\n)); echo "${arr[0]}"; git push',
@@ -2746,7 +2746,7 @@ describe('pr-gate — lv7 rodada 4 (2026-10-05): leitura do bash 3.2, for, env d
       'cat <<EOF\na \\$( b\nEOF\ngit push origin master',
       'cat <<EOF\n\\${\nEOF\ngit push origin master',
       'cat <<EOF\n$(\nEOF\ngit push origin master',
-      '<<${\n}\'\';git push origin master',                  // delimitador `${..}` multi-linha no bash
+      '<<${\n}\'\';git push origin master',                  // multi-line `${..}` delimiter in bash
     ], M);
     libera([
       "cat > x.md <<'EOF'\n# Title\ndon't $' x (y\nEOF\ngit push",
@@ -2761,7 +2761,7 @@ describe('pr-gate — lv7 rodada 4 (2026-10-05): leitura do bash 3.2, for, env d
       "echo 'git push origin master'; $_",
       'X=gi; ${X}t push origin master',
       '$(echo gi)t push origin master',
-      '$((\\\n)git push origin master',                     // zsh: sem `))` é $( ( ) ..)
+      '$((\\\n)git push origin master',                     // zsh: without `))` it is $( ( ) ..)
       'echo $((cd /tmp); git push origin master)',
     ], M);
     libera(['X=gi; ${X}t status && git push', 'echo $((1 + (2 * 3))) && git push'], F);
@@ -2769,8 +2769,8 @@ describe('pr-gate — lv7 rodada 4 (2026-10-05): leitura do bash 3.2, for, env d
 });
 
 describe('pr-gate — lv7 rodada 4, verificação (2026-10-05): pager, cabeça $( ), aritmética, case, env, NUL', () => {
-  // Achados da verificação da rodada 4 (reviewer + harness com push real em bash 5/3.2/zsh). Gaps
-  // que seguem abertos estão em docs/backlog.md (pr-gate.sh — gaps abertos).
+  // Findings of the round 4 verification (reviewer + harness with real push in bash 5/3.2/zsh). Gaps
+  // that remain open are in docs/backlog.md (pr-gate.sh — gaps abertos).
   const M = REPO_MASTER;
   const F = REPO_FEAT;
   const nega = (cs, cwd) => { for (const c of cs) assert.equal(bash(c, cwd).decision, 'deny', JSON.stringify(c)); };
@@ -2781,12 +2781,12 @@ describe('pr-gate — lv7 rodada 4, verificação (2026-10-05): pager, cabeça $
       "echo 'ref: refs/heads/master' > m; PAGER='tee .git/HEAD' bat --paging=always m > /dev/null; git push",
       "echo 'ref: refs/heads/master' > m; BAT_PAGER='tee .git/HEAD' bat --paging=always m > /dev/null; git push",
       "P='tee .git/HEAD'; echo x | PAGER=$P bat --paging=always; git push",
-      // T1 M4: var que vira comando com valor dinâmico/glob, e EDITOR/VISUAL não são mais pulados
+      // T1 M4: var that becomes a command with dynamic/glob value, and EDITOR/VISUAL are no longer skipped
       'G=$(git rev-parse --git-dir); PAGER="tee $G/HEAD" bat --paging=always m; git push',
       "PAGER='tee .g?t/HEAD' bat --paging=always m; git push",
       "PAGER='tee $(git rev-parse --git-dir)/HEAD' bat --paging=always m; git push",
       `EDITOR='sh -c "cp m .git/HEAD" --' crontab -e; git push`,
-      // re-verify do T1: aspas/barra no valor (o sh -c do pager re-junta `.git`) e export dinâmico
+      // T1 re-verify: quotes/backslash in the value (the pager sh -c rejoins `.git`) and dynamic export
       "PAGER='tee .g\"\"it/HEAD' bat --paging=always m; git push",
       "PAGER='tee .g\\it/HEAD' bat --paging=always m; git push",
       'G=$(git rev-parse --git-dir); export PAGER="tee $G/HEAD"; bat --paging=always m; git push',
@@ -2794,40 +2794,40 @@ describe('pr-gate — lv7 rodada 4, verificação (2026-10-05): pager, cabeça $
     libera([
       'PAGER=cat bat --paging=always m && git push',
       'EDITOR=vim crontab -l && git push',
-      `export GIT_DIR=${F}/.git; git push`,          // GIT_DIR o env_linha modela: não é "menção"
+      `export GIT_DIR=${F}/.git; git push`,          // GIT_DIR that env_linha models: not a "mention"
       `GIT_DIR=${F}/.git git status && git push`,
     ], F);
   });
 
   it('cabeça que vem de $( )/crase com push no corpo nega; $( ) que monta caminho segue livre', () => {
     nega(['$(echo git push origin master)', '`echo git push origin master`'], M);
-    // T1 M1: a checagem por palavra no corpo era só léxica; agora a cabeça $( ) é allowlist de caminho
+    // T1 M1: the per-word check in the body was only lexical; now the $( ) head is a path allowlist
     nega(["P='git push origin master'; $(echo $P)", "$(printf 'git pu%s' sh) origin master"], M);
-    // re-verify do T1: command -v/which/type -p é o caminho do PRÓPRIO comando -> julgado como o literal;
-    // arg com expansão depois de cabeça que monta caminho também nega (o gate não lê o que o script recebe)
+    // T1 re-verify: command -v/which/type -p is the path of the command ITSELF -> judged as the literal;
+    // arg with expansion after a head that builds a path also denies (the gate does not read what the script receives)
     nega([
       '$(command -v bash) -c "git push origin master"',
       '"$(which sh)" -c "git push origin master"',
       '$(which -a sh) -c "git push origin master"',
-      // re-verify 2 do T1: cabeça que some (saída vazia) deixa o 1º arg como comando; shell via lookup
-      // ou $var lendo o pipe
+      // T1 re-verify 2: a head that vanishes (empty output) leaves the 1st arg as the command; shell via lookup
+      // or $var reading the pipe
       '$(command -v nao-existe-x) bash -c "git push origin master"',
       'echo "git push origin master" | $(command -v bash)',
       'echo "git push origin master" | $SH',
     ], M);
-    // re-verify 2 do T1 (HIGH): o prefixo X=v continua contando quando a cabeça é re-analisada
+    // T1 re-verify 2 (HIGH): the X=v prefix still counts when the head is re-analyzed
     nega([
       "PAGER='tee .git/HEAD' $(command -v bat) --paging=always m; git push",
       "B=bat; PAGER='tee .git/HEAD' $B --paging=always m; git push",
     ], F);
-    // posicional `"$CMD"` já nega pela leitura fail-closed de gh repo create; a flag `--x=$V` só essa cláusula pega
+    // positional `"$CMD"` already denies by the fail-closed reading of gh repo create; the flag `--x=$V` only this clause catches
     nega(['"$(git rev-parse --show-toplevel)/scripts/x.sh" --cmd="$CMD"'], F);
     libera([
       '"$(git rev-parse --show-toplevel)/scripts/x.sh" && git push',
       '$(command -v node) app.js && git push',
       '"$(which python3)" scripts/x.py && git push',
       `printf '{}' | "$(command -v jq)" . && git push`,
-      // elemento de array literal não é cabeça de comando: a saída é dado
+      // literal array element is not a command head: the output is data
       'arr=($(git ls-files)); echo "${#arr[@]}" && git push',
     ], F);
   });
@@ -2845,15 +2845,15 @@ describe('pr-gate — lv7 rodada 4, verificação (2026-10-05): pager, cabeça $
   });
 
   it('_ENV_TOCADO: nome com continuação, $\'..\', nome dinâmico no env e no mapfile tocam TMPDIR', () => {
-    // T1 M5: com `${F}/.git` literal a regra de menção negava antes e o teste não exercitava o
-    // _ENV_TOCADO. `$G` não é literal: só o _ENV_TOCADO pega.
+    // T1 M5: with a literal `${F}/.git` the mention rule denied first and the test did not exercise
+    // _ENV_TOCADO. `$G` is not literal: only _ENV_TOCADO catches it.
     const G = "G=$(git rev-parse --git-dir); echo 'ref: refs/heads/master' > m;";
     nega([
       `${G} n=TMP; k=DIR; env "$n$k=$G" sh -c 'cp m $TMPDIR/HEAD'; git push`,
       `${G} env $'TMPDIR'=$G sh -c 'cp m $TMPDIR/HEAD'; git push`,
       `${G} TM\\\nPDIR=$G sh -c 'cp m $TMPDIR/HEAD'; git push`,
       `${G} n=TMP; k=DIR; mapfile -t "$n$k" <<< $G; cp m $TMPDIR/HEAD; git push`,
-      // T1 M2: o texto cru tambem conta (o _pre engole o resto da linha depois de `((1))#`)
+      // T1 M2: the raw text also counts (the _pre swallows the rest of the line after `((1))#`)
       `${G} echo ((1))# ; TMPDIR=$G\ncp m $TMPDIR/HEAD; git push`,
     ], F);
     libera(['rm -f $TMPDIR/x && git push'], F);
@@ -3048,15 +3048,15 @@ describe('pr-gate — fail-closed em timeout e hook quebrado (audit 2026-10-05 H
     const d = JSON.parse(r.stdout).hookSpecificOutput;
     assert.equal(d.permissionDecision, 'deny');
     assert.match(d.permissionDecisionReason, /quebrou \(rc=1/);
-    // trava todo Bash: a mensagem tem que dizer QUAL arquivo e como destravar sem Bash
+    // locks every Bash: the message must say WHICH file and how to unlock without Bash
     assert.ok(d.permissionDecisionReason.includes(realpathSync(hook)), 'path real do hook na mensagem');
     assert.match(d.permissionDecisionReason, /tool Edit/);
   });
 
   it('parse patológico preso em regex C morre no watchdog (<5s do hook) e NEGA', () => {
-    // o handler do orçamento (ITIMER_REAL) é Python: o sre checa sinal no meio do match, mas código C
-    // que não checa (extensão, outra regex) segura o handler. A variante ignora o SIGALRM pra provar
-    // que o timer de CPU com ação default (SIGVTALRM) mata sozinho, e o wrapper bash nega
+    // the budget handler (ITIMER_REAL) is Python: sre checks for signals mid-match, but C code
+    // that does not check (extension, another regex) holds the handler. The variant ignores SIGALRM to prove
+    // that the CPU timer with default action (SIGVTALRM) kills on its own, and the bash wrapper denies
     const ancora = '        signal.setitimer(signal.ITIMER_VIRTUAL, LIMITE_CPU_S)\n';
     assert.ok(FONTE.includes(ancora), 'âncora do hard kill sumiu do hook');
     const hook = variante('pr-gate-trava.sh', (src) =>
@@ -3100,7 +3100,7 @@ describe('pr-gate — re-review lv7 T1 2026-10-05 (falsos positivos do c330cfa, 
     ]) {
       assert.equal(bash(cmd).decision, 'allow', cmd);
     }
-    // literal no código e glob FORA do código (expandido pelo shell) continuam negados
+    // literal in the code and glob OUTSIDE the code (expanded by the shell) are still denied
     assert.equal(bash(`node -e "require('fs').readFileSync('${ENV}.local')"`).decision, 'deny');
     assert.equal(bash(`python3 -c 'print(1)' ${ENV}*`).decision, 'deny');
   });
@@ -3160,16 +3160,16 @@ describe('pr-gate — re-review lv7 T1 2026-10-05 (falsos positivos do c330cfa, 
 
 describe('pr-gate — programa fora do argv (lv7 T1 L2, re-review T2)', () => {
   it('o Python vai pelo fd 3, não como argumento (MAX_ARG_STRLEN do Linux = 128 KiB)', () => {
-    // `python3 -c "$PR_GATE_PY"` fazia da fonte inteira UM argumento: no macOS não há teto por argumento,
-    // então estourar só aparecia no CI (ubuntu) como E2BIG, e o wrapper negava todo Bash
+    // `python3 -c "$PR_GATE_PY"` made the whole source ONE argument: on macOS there is no per-argument ceiling,
+    // so blowing it only showed up in CI (ubuntu) as E2BIG, and the wrapper denied every Bash
     assert.doesNotMatch(FONTE, /^(?!\s*#).*python3[^\n]*-c "\$PR_GATE_PY"/m);
     assert.equal(FONTE.match(/python3 -I -c "\$PR_GATE_BOOT" "\$@" 3<<<"\$PR_GATE_PY"/g)?.length, 2);
   });
 
   it('fonte lida pela metade (ou vazia) nega em vez de sair 0 sem decisão', () => {
-    // `python3 /dev/fd/3` no python 3.9 do macOS lia programa VAZIO e saía 0: o bootstrap só executa
-    // fonte que termina no marcador da última linha. Cortada logo depois de um `sys.exit(0)` do meio,
-    // a fonte saía 0 sem veto (re-review T2)
+    // `python3 /dev/fd/3` on the macOS python 3.9 read an EMPTY program and exited 0: the bootstrap only executes
+    // source that ends in the marker of the last line. Cut right after a mid-file `sys.exit(0)`, the source
+    // exited 0 without a veto (T2 re-review)
     const cortado = variante('pr-gate-cortado.sh', (src) => {
       const ini = src.indexOf("PR_GATE_PY='") + "PR_GATE_PY='".length;
       const corte = src.indexOf('    sys.exit(0)\n', ini) + '    sys.exit(0)\n'.length;
@@ -3379,7 +3379,7 @@ describe('pr-gate — lv7 T2 2026-10-05 (stdlib, código inline, refspec glob, w
     ]) {
       assert.equal(bash(cmd, dir).decision, 'allow', cmd);
     }
-    // dir que ainda não existe: o disco não prova nada, vale a lista fixa
+    // dir that does not exist yet: the disk proves nothing, the fixed list applies
     assert.equal(bash('cat ./nao-existe/au*.json', dir).decision, 'deny');
   });
 
@@ -3502,7 +3502,7 @@ describe('pr-gate — re-review lv7 T2 (E1–E7: lean-ctx sem aspas, flag de có
   });
 
   it('BYPASS: glob relativo em leitor sem dir certo nega (E7)', () => {
-    mkdirSync(join(REPO_FEAT, 'src'), { recursive: true });   // `cd src` com dir que existe = dir certo
+    mkdirSync(join(REPO_FEAT, 'src'), { recursive: true });   // `cd src` with a dir that exists = right dir
     for (const cmd of ['X=$HOME/.ssh; cd $X; cat ?d_rsa', 'cd $X && cat *', 'cd - && cat i*']) {
       assert.equal(bash(cmd, REPO_FEAT).decision, 'deny', cmd);
     }
@@ -3823,7 +3823,7 @@ describe('pr-gate — re-review lv7 T2, rodada 9 (operadores de redirect complet
       'pnpm exec -c git push origin master', 'npx -c git push origin master']) {
       assert.equal(bash(cmd, REPO_MASTER).decision, 'deny', cmd);
     }
-    // o -c do comando interno segue analisado: `uv run python -c` é o -c do python, não do runner
+    // the -c of the inner command is still analyzed: `uv run python -c` is the -c of python, not of the runner
     for (const cmd of [`npx -p x --call='cat ${ENV}'`, `pnpm exec -c cat ${ENV}`, `mise exec -- cat ${ENV} gh`,
       `uv run python -c "print(open('${ENV}').read())"`, `poetry run python -c "print(open('${ENV}').read())"`]) {
       assert.equal(bash(cmd, REPO_FEAT).decision, 'deny', cmd);
@@ -3968,7 +3968,7 @@ describe('pr-gate — re-review lv7 T2, rodada 14 (redirect escapado antes de `|
 });
 
 describe('pr-gate — port do endurecimento de glob (glob na cabeça e no refspec, shell por glob, heredoc consumido pela recursão, `>!` no prefixo, variável vazia na cabeça)', () => {
-  // repo-glob: arquivos `master`/`git`/`pr` no cwd (o glob casa no disco) e alias `p` = push; repo-glob-feat: `master`/`gh`
+  // repo-glob: files `master`/`git`/`pr` in the cwd (the glob matches on disk) and alias `p` = push; repo-glob-feat: `master`/`gh`
   const REPO_GLOB = criaRepo('repo-glob', 'master');
   const REPO_GLOB_FEAT = criaRepo('repo-glob-feat', 'feat/x');
   for (const f of ['master', 'git', 'pr']) writeFileSync(join(REPO_GLOB, f), '');
@@ -4812,9 +4812,9 @@ describe('pr-gate — port do endurecimento de glob (glob na cabeça e no refspe
   });
 });
 
-// --- 2026-10-06: fronteira com o sandbox do Bash. Leitura de segredo e push/PR
-// ofuscado morrem no sandbox (sem credencial do GitHub, denyRead no OS). O gate cobre o fallback
-// visível da retry fora do sandbox: PR aberto por REST/GraphQL sem o gh. ---
+// --- 2026-10-06: boundary with the Bash sandbox. Secret reading and obfuscated push/PR
+// die in the sandbox (no GitHub credential, denyRead in the OS). The gate covers the visible fallback
+// of the retry outside the sandbox: PR opened by REST/GraphQL without gh. ---
 describe('pr-gate — PR por REST/GraphQL fora do gh (fronteira com o sandbox)', () => {
   const API = 'https://api.github.com/repos/o/r/pulls';
   it('BYPASS: cliente HTTP criando PR no endpoint .../pulls', () => {
@@ -4841,7 +4841,7 @@ describe('pr-gate — PR por REST/GraphQL fora do gh (fronteira com o sandbox)',
       `rtk curl -X POST ${API} -d @pr.json`,
       `curl -G -X POST ${API}`,
       `curl -sSLX POST ${API}`,
-      // lv7 T2 item 1: owner/repo derivado em qualquer forma, base em variável, endpoint por id
+      // lv7 T2 item 1: owner/repo derived in any form, base in a variable, endpoint by id
       'REPO=o/r; curl -X POST https://api.github.com/repos/$REPO/pulls -d @pr.json',
       'curl -X POST "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls" -d @pr.json',
       'curl -X POST "https://api.github.com/repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/pulls" -d @pr.json',
@@ -4861,16 +4861,16 @@ describe('pr-gate — PR por REST/GraphQL fora do gh (fronteira com o sandbox)',
       `curl -X POST https://api.github.com/graphql -d '{"query":"mutation{createPullRequest(input:{}){pullRequest{url}}}"}'`,
       `curl https://api.github.com/graphql -d @- <<'EOF'\n{"query":"mutation{createPullRequest(input:{}){pullRequest{url}}}"}\nEOF`,
       `python3 -c "import requests; requests.post('https://api.github.com/graphql', json={'query': 'mutation{createPullRequest(input:{}){pullRequest{url}}}'})"`,
-      // programa pelo stdin: vale a linha inteira
+      // program via stdin: the whole line counts
       `python3 <<'PY'\nimport urllib.request\nurllib.request.urlopen('${API}', b'{}')\nPY`,
       `python3 -W ignore <<'PY'\nimport urllib.request\nurllib.request.urlopen('${API}', b'{}')\nPY`,
       `cat <<'PY' | python3 -\nimport urllib.request\nurllib.request.urlopen('${API}', b'{}')\nPY`,
       `echo "import urllib.request as u; u.urlopen('${API}', b'{}')" | python3`,
-      // lv7 T2 item 1: owner/repo de f-string/template, aspas escapadas coladas no endpoint
+      // lv7 T2 item 1: owner/repo from f-string/template, escaped quotes glued to the endpoint
       `python3 -c "import urllib.request as u; r='o/r'; u.urlopen(u.Request(f'https://api.github.com/repos/{r}/pulls', data=b'{}'))"`,
       'node -e "fetch(`https://api.github.com/repos/${repo}/pulls`,{method:\'POST\'})"',
       'python3 -c "import requests; requests.post(\\"https://api.github.com/repos/o/r/pulls\\", json={})"',
-      // SDK sem URL no texto
+      // SDK without URL in the text
       `node -e "await octokit.rest.pulls.create({owner:'o',repo:'r',head:'feat/x',base:'master',title:'t'})"`,
       `python3 -c "from github import Github; Github().get_repo('o/r').create_pull(title='t', head='feat/x', base='master')"`,
     ]) {
@@ -4897,7 +4897,7 @@ describe('pr-gate — PR por REST/GraphQL fora do gh (fronteira com o sandbox)',
       `echo ${API}`,
       'python3 -c "print(1)"',
       `git commit -m "docs: curl -X POST ${API} cria PR"`,
-      // clusters curtos do curl que seguem GET
+      // short curl clusters that remain GET
       `curl -Gd state=open ${API}`,
       `curl -XGET ${API}`,
       `curl --get -d state=open ${API}`,
@@ -4905,13 +4905,13 @@ describe('pr-gate — PR por REST/GraphQL fora do gh (fronteira com o sandbox)',
       'curl -s "$API/pulls/12/comments"',
       'curl -s https://api.github.com/repos/o/r/commits/abc123/pulls',
       'ls $HOME/pulls',
-      // lv7 T1 M1 / T2 item 2: interpretador em OUTRO segmento não herda o endpoint da linha
+      // lv7 T1 M1 / T2 item 2: interpreter in ANOTHER segment does not inherit the endpoint of the line
       `curl -s "${API}?state=open" | python3 -m json.tool`,
       `curl -s ${API} | node -e "let s='';process.stdin.on('data',d=>s+=d)"`,
       `python3 x.py && curl -s ${API}`,
       "bun test && git commit -m 'feat: GET /repos/:owner/:repo/pulls'",
       'python3 -m pytest && git commit -m "fix: /repos/acme/app/pulls pagination"',
-      // nome de arquivo/teste não é a mutation
+      // file/test name is not the mutation
       'python3 -m pytest tests/graphql/test_createPullRequest.py',
       'node --test src/graphql/createPullRequest.test.js',
       'bun test src/graphql/createPullRequest.test.ts',
@@ -4932,7 +4932,7 @@ describe('pr-gate — PR por REST/GraphQL fora do gh (fronteira com o sandbox)',
       `curl -s "${API}?state=open" | python3 -m json.tool`,
       `python3 x.py && curl -s ${API}`,
     ]) {
-      assert.equal(criaPr(REPO_FEAT, cmd).decision, 'allow', cmd);   // criaPr: não limpa o sentinel
+      assert.equal(criaPr(REPO_FEAT, cmd).decision, 'allow', cmd);   // criaPr: does not clear the sentinel
       assert.equal(temSentinel(), true, `sentinel queimado por: ${cmd}`);
     }
     assert.equal(criaPr(REPO_FEAT).decision, 'allow');
@@ -4940,33 +4940,33 @@ describe('pr-gate — PR por REST/GraphQL fora do gh (fronteira com o sandbox)',
   });
 });
 
-// --- EC003 (2026-10-18): PR aberta pelo gh de dentro de script de interpretador, e `command -v` como lookup ---
+// --- EC003 (2026-10-18): PR opened by gh from inside an interpreter script, and `command -v` as lookup ---
 describe('pr-gate — EC003 (PR por script de interpretador, `command -v` não roda o comando)', () => {
-  // Programas montados aqui sem a FORMA literal que o detector procura: com ela no fonte, `node --test`
-  // deste arquivo seria um script que roda `gh pr create` e pediria o lv7 (ver o último caso).
-  const argv = (cmd) => JSON.stringify(cmd.split(' '));                       // lista do subprocess.run
+  // Programs assembled here without the literal FORM that the detector looks for: with it in the source, `node --test`
+  // of this file would be a script that runs `gh pr create` and would ask for lv7 (see the last case).
+  const argv = (cmd) => JSON.stringify(cmd.split(' '));                       // subprocess.run list
   const args = (cmd) => cmd.split(' ').map((w) => JSON.stringify(w)).join(', ');
   const str = (cmd) => JSON.stringify(cmd);
   const PY = {
     lista: `import subprocess\nsubprocess.run(${argv('gh pr create --fill')}, check=True)\n`,
-    // caso real: helper `gh(*a)`, com o literal do gh longe do argv do PR
+    // real case: helper `gh(*a)`, with the gh literal far from the PR argv
     helper: `import subprocess\n\ndef gh(*a):\n    return subprocess.run([${str('gh')}, *a])\n\n` +
       `${'# ...\n'.repeat(40)}gh(${args('pr create --base develop --head fix/x')})\n`,
     sistema: `import os\nos.system(${str('gh pr create --fill')})\n`,
     shell: `import subprocess\nsubprocess.run(f${str('gh pr new --title {t}')}, shell=True)\n`,
-    // helpers e formas de shell (lv7 T1 item 2)
+    // helpers and shell forms (lv7 T1 item 2)
     sh: `import subprocess\n\ndef sh(c):\n    return subprocess.run(c, shell=True)\n\nsh(${str('gh pr create --fill')})\n`,
     triplo: `import subprocess\nsubprocess.run(""${str('gh pr create --fill')}"", shell=True)\n`,
     bash_c: `import subprocess\nsubprocess.run([${args('bash -c')}, ${str('gh pr create --fill')}])\n`,
     lista_shell: `import subprocess\nsubprocess.run([${str('gh pr create --fill')}], shell=True)\n`,
     run_cmd: `from util import run_cmd\nrun_cmd(f${str('gh pr create --title {t}')})\n`,
-    // menciona, lista e imprime: nada disso abre PR
+    // mentions, lists and prints: none of that opens a PR
     lista_so: `import subprocess\n# depois rode gh pr create na mao\nprint(${str('gh pr create')})\n` +
       `subprocess.run(${argv('gh pr list --state open')})\n`,
     split: `import re, sys\nfor l in sys.stdin:\n    print(l.split(${str('gh pr create')})[-1], ` +
       `re.split(r${str('gh pr create')}, l))\n`,
   };
-  const DIR = join(BASE, 'ec003-scripts');   // fora dos repos: untracked mudaria o hash do diff do lv7
+  const DIR = join(BASE, 'ec003-scripts');   // outside the repos: untracked would change the lv7 diff hash
   mkdirSync(DIR, { recursive: true });
   const script = (nome, src) => {
     const p = join(DIR, nome);
@@ -4976,12 +4976,12 @@ describe('pr-gate — EC003 (PR por script de interpretador, `command -v` não r
   const S = Object.fromEntries(Object.entries(PY).map(([k, v]) => [k, script(`${k}.py`, v)]));
   const JS = script('pr.js', `const { spawnSync } = require('node:child_process');\n` +
     `spawnSync(${str('gh')}, ${argv('pr create --fill')});\n`);
-  script('pr', `#!/usr/bin/env -S uv run --script\n${PY.lista}`);       // executável sem extensão
-  script('sh-pr', `#!/bin/bash\n${PY.lista}`);                          // shell: fica com o sandbox
+  script('pr', `#!/usr/bin/env -S uv run --script\n${PY.lista}`);       // executable without extension
+  script('sh-pr', `#!/bin/bash\n${PY.lista}`);                          // shell: stays with the sandbox
   const pedeLv7 = (cmd, cwd = REPO_FEAT) => {
     const r = bash(cmd, cwd);
     assert.equal(r.decision, 'deny', cmd);
-    assert.match(r.reason, /lv7/, cmd);   // o deny tem de ser o do gate, não outro guard
+    assert.match(r.reason, /lv7/, cmd);   // the deny must come from the gate, not from another guard
   };
 
   it('BYPASS (EC003): script que roda gh pr create precisa do lv7', () => {
@@ -5003,11 +5003,11 @@ describe('pr-gate — EC003 (PR por script de interpretador, `command -v` não r
       `deno run -A ${JS}`,
       `deno run -W ${JS}`,
       `bun run ${JS}`,
-      `cd ${DIR} && python3 lista.py`,                // relativo ao dir do comando
+      `cd ${DIR} && python3 lista.py`,                // relative to the command dir
       `uv run python ${S.lista}`,
       `uv run ${S.lista}`,
       `uv run --script ${S.lista}`,
-      `uv run --with requests ${S.lista}`,            // flag com valor separado no runner
+      `uv run --with requests ${S.lista}`,            // flag with separate value in the runner
       `uv run -p 3.12 python ${S.lista}`,
       `cd ${DIR} && uv run lista.py`,
       `${DIR}/pr`,
@@ -5043,17 +5043,17 @@ describe('pr-gate — EC003 (PR por script de interpretador, `command -v` não r
     const fifo = join(DIR, 'fifo.py');
     rmSync(fifo, { force: true });
     execFileSync('mkfifo', [fifo]);
-    const citaRun = `echo "run('${'gh pr create'}')"`;   // a forma inteira, mas como texto do echo
+    const citaRun = `echo "run('${'gh pr create'}')"`;   // the whole form, but as echo text
     for (const cmd of [
       `python3 ${S.lista_so}`,
-      `python3 ${S.split}`,                           // parser de log: split não roda nada
+      `python3 ${S.split}`,                           // log parser: split runs nothing
       `cd ${DIR} && python3 lista_so.py`,
       `python3 ${DIR}/nao-existe.py`,
       'python3 -m pkg.prs create',
       `python3 -mpkg.prs ${S.lista}`,
-      `python3 -c ${str('print(1)')} ${S.lista}`,   // o -c roda o código, o arquivo é argv
+      `python3 -c ${str('print(1)')} ${S.lista}`,   // the -c runs the code, the file is argv
       `python3 - <<'PY'\nprint("gh pr create")\nPY`,
-      `python3 ${fifo}`,                              // fifo plantado não trava o hook
+      `python3 ${fifo}`,                              // planted fifo does not hang the hook
       `python3 ${DIR}`,
       `${DIR}/sh-pr`,
       `${citaRun}; python3 --version`,
@@ -5065,13 +5065,13 @@ describe('pr-gate — EC003 (PR por script de interpretador, `command -v` não r
     assert.equal(criaPr(REPO_FEAT, `python3 ${S.lista_so}`).decision, 'allow');
     assert.equal(criaPr(REPO_FEAT, `${citaRun}; python3 --version`).decision, 'allow');
     assert.equal(temSentinel(), true, 'listar ou citar PR não pode queimar o sentinel');
-    // o `gh pr create` solto de outro segmento não conta como 2º PR do heredoc do python
+    // the loose `gh pr create` from another segment does not count as a 2nd PR of the python heredoc
     assert.equal(criaPr(REPO_FEAT, `gh pr create --fill && python3 - <<'PY'\nprint("ok")\nPY`).decision, 'allow');
     assert.equal(temSentinel(), false);
   });
 
   it('o `--arm` nunca é lido como programa: o pr-gate.sh cita a forma nos comentários', () => {
-    const semExt = join(DIR, 'pr-gate');               // shell só pelo shebang, sem o .sh
+    const semExt = join(DIR, 'pr-gate');               // shell only by the shebang, without the .sh
     writeFileSync(semExt, FONTE);
     assert.match(FONTE, /^#!\/usr\/bin\/env bash\n/);
     for (const cmd of [`${HOOK_REAL} --arm`, `bash ${HOOK_REAL} --arm`, `${semExt} --arm`]) {
@@ -5095,7 +5095,7 @@ describe('pr-gate — EC003 (PR por script de interpretador, `command -v` não r
 
   it('FALSO POSITIVO (EC003): `command -v`/`-V` com git-lfs na lista não é git lfs', () => {
     for (const cmd of [
-      // os dois inventários de ferramenta negados de verdade (2026-10-15 e 2026-10-18)
+      // the two tool inventories really denied (2026-10-15 and 2026-10-18)
       'for t in jq rg gh python3 node git-lfs cmake; do printf "%s: " $t; ' +
         'command -v $t || echo "NOT FOUND"; done; python3 --version',
       'for t in cmake git-lfs gpg; do p=$(command -v "$t"); printf "%-28s %s\\n" "$t" "${p:-MISSING}"; done',
@@ -5103,7 +5103,7 @@ describe('pr-gate — EC003 (PR por script de interpretador, `command -v` não r
       'command -V git-lfs',
       'command -pv git-lfs',
       'command -v gh pr create',
-      'command -v git push origin master',   // só imprime o path de git, push, origin e master
+      'command -v git push origin master',   // only prints the path of git, push, origin and master
     ]) {
       assert.equal(bash(cmd, REPO_MASTER).decision, 'allow', cmd);
     }
@@ -5115,7 +5115,7 @@ describe('pr-gate — EC003 (PR por script de interpretador, `command -v` não r
       'command -p git push origin master',
       'command -v "$(git push origin master)"',
       'command -v cd; git push origin master',
-      'for t in git-lfs; do $t push origin master; done',   // aqui o git-lfs RODA
+      'for t in git-lfs; do $t push origin master; done',   // here git-lfs RUNS
     ]) {
       assert.equal(bash(cmd, REPO_MASTER).decision, 'deny', cmd);
     }
@@ -5127,9 +5127,9 @@ describe('pr-gate — EC003 (PR por script de interpretador, `command -v` não r
   });
 });
 
-// --- 2026-10-07: hotfix B2 do port. O port entrou com o glob-sink no _eh_shell_head testando "so curinga" no
-// nome CRU: `case "$a" in n|[Yy]*)` dava o estagio `[Yy]*`, lido como `?*` que casa bash, e o gate negava
-// (no db2be62 passava). E o zsh 5.9 le `[!]`/`[^]` vazios como "qualquer char". ---
+// --- 2026-10-07: hotfix B2 of the port. The port brought in the glob-sink in _eh_shell_head testing "only wildcard" on the
+// RAW name: `case "$a" in n|[Yy]*)` gave the stage `[Yy]*`, read as `?*` which matches bash, and the gate denied
+// (in db2be62 it passed). And zsh 5.9 reads empty `[!]`/`[^]` as "any char". ---
 describe('pr-gate — hotfix B2 do port (padrão de case não é sink, `[!]`/`[^]` vazios do zsh, subscrito aninhado na cabeça)', () => {
   const REPO_B2_ALIAS = criaRepo('repo-b2-alias', 'master');
   execFileSync('git', ['-C', REPO_B2_ALIAS, 'config', 'alias.p', 'push'], { stdio: 'pipe' });
@@ -5218,14 +5218,14 @@ describe('pr-gate — hotfix B2 do port (padrão de case não é sink, `[!]`/`[^
       '${arr[$((i+1))]} git p origin master',
       '${arr[${i}]:-git} p origin master',
       '${arr[*]} git p origin master',
-      // $@/$* sem argumentos posicionais expandem vazio com qualquer subscrito (zsh)
+      // $@/$* with no positional arguments expand to empty with any subscript (zsh)
       '${@[${i}]} git p origin master',
       '${*[${i}]} git p origin master',
     ]) {
       assert.equal(bash(cmd, REPO_B2_ALIAS).decision, 'deny', cmd);
     }
     for (const cmd of [
-      // `[!]`/`[^]` vazios que nao casam nada num caminho literal seguem permitidos
+      // empty `[!]`/`[^]` that match nothing in a literal path are still allowed
       './scripts/[!].sh --check',
       './scripts/[^].sh --check',
       '${arr[${i}]} echo hi',
@@ -5270,7 +5270,7 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
     'http_unix_socket:',
     '',
   ].join('\n'));
-  // google/shlex e escapes do YAML: o que o gh roda nao e o texto cru do config.yml
+  // google/shlex and YAML escapes: what gh runs is not the raw text of config.yml
   const ALIAS2 = ghCfg('gh-aliases-2', [
     'aliases:',
     '    pc: pr create --fill',
@@ -5291,19 +5291,19 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
   const FIFO_CFG = ghCfg('gh-fifo', null);
   execFileSync('mkfifo', [join(FIFO_CFG, 'config.yml')]);
   const MESMA = join(BASE, 'gh-mesma-linha');
-  // YAML que o gh 2.98 (yaml.v3) le e registra como alias (`gh alias list` confirma), e a leitura por linha
-  // via {} (verificador cetico, rodada 2): chave com escape hex/unicode e documento inteiro indentado.
-  // A barra vai por fromCharCode: o arquivo tem de ter a barra literal, nao o char decodificado.
+  // YAML that gh 2.98 (yaml.v3) reads and registers as an alias (`gh alias list` confirms), and the per-line read
+  // via {} (skeptical verifier, round 2): key with hex/unicode escape and a fully indented document.
+  // The slash goes through fromCharCode: the file must have the literal slash, not the decoded char.
   const BSL = String.fromCharCode(92);
   const PARES = '    pr pc: pr create --fill\n    issue mine: pr create --fill\n';
   const Y_ESC = ghCfg('gh-yaml-esc', `"${BSL}x61liases":\n${PARES}`);
   const Y_UESC = ghCfg('gh-yaml-uesc', `"aliase${BSL}u0073":\n${PARES}`);
   const Y_IND = ghCfg('gh-yaml-ind', `  aliases:\n${PARES.replace(/^ {4}/gm, '      ')}`);
-  // quebra de linha que o yaml.v3 aceita e o split por LF nao: NEL e CR solto antes da chave escapada
+  // line break that yaml.v3 accepts and the split by LF does not: NEL and a loose CR before the escaped key
   const Y_NEL = ghCfg('gh-yaml-nel', `version: 1${String.fromCharCode(0x85)}"${BSL}x61liases":\n${PARES}`);
   const Y_CR = ghCfg('gh-yaml-cr', `version: 1${String.fromCharCode(13)}"${BSL}x61liases":\n${PARES}`);
-  // controles: o config.yml que o gh grava (comentarios, version "1", co padrao) e o que ele reescreve
-  // depois de ler uma chave entre aspas (`"aliases":`, version no fim)
+  // controls: the config.yml that gh writes (comments, version "1", co default) and the one it rewrites
+  // after reading a quoted key (`"aliases":`, version at the end)
   const Y_GERADO = ghCfg('gh-yaml-gerado', [
     '# The current version of the config schema', 'version: "1"',
     '# What protocol to use when performing git operations. Supported values: ssh, https', 'git_protocol: https',
@@ -5322,7 +5322,7 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
   const Q_LER = arq('q-ler.graphql', 'query { viewer { login } }');
   const GQ_PR = arq('gq-pr.json', JSON.stringify({ query: MUT_PR }));
   const GQ_LER = arq('gq-ler.json', JSON.stringify({ query: 'query { viewer { login } }' }));
-  // o GitHub decodifica o JSON do corpo antes do parse GraphQL: `s` = s
+  // GitHub decodes the JSON of the body before the GraphQL parse: `s` = s
   const GQ_PR_ESC = arq('gq-pr-esc.json', '{"query": "mutation { createPullReque\\u0073t(input: {}) { pullRequest { url } } }"}');
   const GQ_LER_ESC = arq('gq-ler-esc.json', '{"query": "query { vi\\u0065wer { login } }"}');
   const PR_BODY = arq('pr-body.json', JSON.stringify({ title: 'x', head: 'feat/x', base: 'main' }));
@@ -5330,7 +5330,7 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
   const FIFO = join(BASE, 'q-fifo');
   execFileSync('mkfifo', [FIFO]);
 
-  /** hook com o env trocado (null tira a var), sem limpar o sentinel: serve depois do arma() */
+  /** hook with the env swapped (null removes the var), without clearing the sentinel: used after arma() */
   const rodaEnv = (command, cwd, env) => {
     const e = { ...process.env };
     for (const [k, v] of Object.entries(env)) {
@@ -5360,7 +5360,7 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
   const libera = (cmds, cwd, cfg = GH_PADRAO, env = {}) => {
     for (const cmd of cmds) assert.equal(bashCfg(cmd, cwd, cfg, env).decision, 'allow', cmd);
   };
-  /** com o lv7 armado o PR passa e consome o sentinel: o caminho novo e o pr_gate, nao um deny cego */
+  /** with lv7 armed the PR passes and consumes the sentinel: the new path is pr_gate, not a blind deny */
   const passaComLv7 = (cmds, cfg = GH_PADRAO) => {
     for (const cmd of cmds) {
       arma(REPO_FEAT);
@@ -5408,7 +5408,7 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
   it('BYPASS: `gh co` (alias padrão do gh) troca o branch do push seguinte', () => {
     nega(['gh co 12 && git push'], REPO_FEAT);
     nega(['gh co 12 && git push'], REPO_FEAT, ALIAS);
-    nega(['gh co 12 && git push'], REPO_FEAT, VAZIO);   // sem config.yml o gh usa o co padrão
+    nega(['gh co 12 && git push'], REPO_FEAT, VAZIO);   // without config.yml gh uses the co default
     libera(['gh co 12 && git push -u origin feat/x', 'gh co 12', `cd ${REPO_FEAT} && gh co 1`, 'gh co 1 && echo ok'], REPO_FEAT);
     libera(['gh co 1'], REPO_FEAT, BOM);
   });
@@ -5422,7 +5422,7 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
     nega(['gh pr view 1'], REPO_FEAT, FIFO_CFG, /aliases do gh/);
     nega(['gh pr mk'], REPO_FEAT, GRANDE, /aliases do gh/);
     nega(['GH_CONFIG_DIR=$OUTRO gh pr view 1'], REPO_FEAT);
-    // folha de topo (api, status, browse) nao tem alias: dispensa o config.yml
+    // top-level leaf (api, status, browse) has no alias: skips config.yml
     libera(['gh api repos/o/r/pulls', 'gh status', 'gh browse --no-browser'], REPO_FEAT, RUIM);
     libera(['gh ext list', 'gh cs list', 'gh rs list', 'gh status', 'gh run list', 'gh auth status', 'gh help', 'gh version',
       'gh completion -s zsh', 'brew install gh jq', 'ssh h gh pr list'], REPO_FEAT);
@@ -5454,7 +5454,7 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
   });
 
   it('BYPASS: `$G`/wrapper desconhecido com config.yml ilegível ou GH_CONFIG_DIR/XDG/HOME da linha', () => {
-    // ilegivel: qualquer 1a palavra literal depois do gh pode ser alias (antes `or {}` = sem alias)
+    // unreadable: any 1st literal word after gh may be an alias (before `or {}` = no alias)
     nega(['$G pc --fill', '$G pr pc', 'foo gh pc --fill', 'foo gh pr pc', "parallel ::: 'gh pc --fill'"], REPO_FEAT, RUIM);
     nega([`GH_CONFIG_DIR=${ALIAS} foo gh pc --fill`, `export GH_CONFIG_DIR=${ALIAS}; foo gh pc --fill`,
       'GH_CONFIG_DIR=$X foo gh pc --fill', 'GH_CONFIG_DIR=$X $G pc --fill',
@@ -5466,19 +5466,19 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
   });
 
   it('FP ACEITO: var de for/select com varias palavras conta como risco no gh api, mesmo com a lista literal', () => {
-    // o corpo pode reatribuir a var por rota que o gate nao acompanha (ver o teste F1 abaixo). Custo aceito
-    // (verificador cetico, rodada 2 do porte): os GETs abaixo negam, em qualquer endpoint; entre aspas duplas,
-    // ou com uma palavra so na lista, passam
+    // the body can reassign the var by a route the gate does not follow (see test F1 below). Accepted cost
+    // (skeptical verifier, round 2 of the port): the GETs below deny, on any endpoint; inside double quotes,
+    // or with a single word in the list, they pass
     nega(['for n in 1 2; do gh api repos/o/r/pulls/$n/comments; done',
       'for n in 1 2; do gh api repos/o/r/issues/$n/comments; done',
       'select n in 1 2; do gh api repos/o/r/pulls/$n/comments; break; done', 'for n in 1 2; do gh api repos/o/r/pulls$n; done'],
     REPO_FEAT);
     libera(['for n in 1 2; do gh api "repos/o/r/pulls/$n/comments"; done', 'for n in 12; do gh api repos/o/r/pulls/$n/comments; done',
       'for n in 1 2 3; do gh pr view $n --json title; done'], REPO_FEAT);
-    // N do ambiente/de $(..): N=" -f title=x" divide em repos/o/r/pulls/ + -f + title=x/comments (POST na colecao)
+    // N from the environment/from $(..): N=" -f title=x" splits into repos/o/r/pulls/ + -f + title=x/comments (POST on the collection)
     nega(['gh api repos/o/r/pulls/$N/comments', 'N=$(gh pr view --json number -q .number); gh api repos/o/r/pulls/$N/comments'],
       REPO_FEAT, GH_PADRAO, /endpoint que so o shell resolve/);
-    // lista com espaco/glob/substituicao: o valor de cada volta nao e o texto
+    // list with space/glob/substitution: the value of each iteration is not the text
     nega(["for n in 1 '2 -f x=y'; do gh api repos/o/r/pulls/$n/comments; done", 'for n in *; do gh api repos/o/r/pulls/$n/comments; done',
       'for n in $(seq 2); do gh api repos/o/r/pulls/$n/comments; done', 'for p in pulls x; do gh api repos/o/r/$p -f title=x; done'],
     REPO_FEAT);
@@ -5493,7 +5493,7 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
   });
 
   it('BYPASS F1: o corpo do for reatribui a var da lista literal (indice, funcao, `. arq`, trap DEBUG, IFS)', () => {
-    // o gh roda `gh api repos/o/r/pulls -ftitle=x` = POST na colecao (cria PR). bash: n[0]; zsh: n[1]
+    // gh runs `gh api repos/o/r/pulls -ftitle=x` = POST on the collection (creates PR). bash: n[0]; zsh: n[1]
     nega(['for n in 1 2; do n[0]=-ftitle=x; gh api repos/o/r/pulls $n; done',
       'for n in 1 2; do n[1]=-ftitle=x; gh api repos/o/r/pulls $n; done',
       'f(){ n=-ftitle=x; }; for n in 1 2; do f; gh api repos/o/r/pulls $n; done',
@@ -5512,13 +5512,13 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
       'T=trap; $T "n=-ftitle=x" DEBUG; n=1; gh api repos/o/r/pulls $n', "builtin trap 'n=-ftitle=x' DEBUG; n=1; gh api repos/o/r/pulls $n",
       'bash -c \'trap "n=-ftitle=x" DEBUG; n=1; gh api repos/o/r/pulls $n\'',
       'V=IFS; read $V <<< _; N=_-ftitle=x; gh api repos/o/r/pulls$N'], REPO_FEAT);
-    // controles: source/trap/funcao/array sem $VAR no gh api, e GET sem expansao, seguem livres
+    // controls: source/trap/function/array without $VAR in gh api, and GET without expansion, stay free
     libera(['source .venv/bin/activate && gh pr list', 'source ~/.nvm/nvm.sh && gh api repos/o/r/pulls',
       '. ./x.sh; gh api repos/o/r/pulls/12/comments', "trap 'rm -f /tmp/x' EXIT; gh pr view 12", 'arr=(a b); gh api repos/o/r/pulls',
       'f() { echo hi; }; f; gh pr list', 'n=1; n[0]=2; echo $n', 'source venv/bin/activate && git push -u origin feat/x'],
     REPO_FEAT);
-    // `NOME[..]=v` antes do comando e atribuicao (o bash avisa e roda o comando): o push/PR depois dela e o que o
-    // gate analisa. Antes a palavra virava a cabeca (wrapper desconhecido) e negava ate o push de feature
+    // `NOME[..]=v` before the command is an assignment (bash warns and runs the command): the push/PR after it is what the
+    // gate analyzes. Before, the word became the head (unknown wrapper) and denied even the feature push
     nega(['a[0]=x git push origin master', 'a[1]=$(git push origin master)', 'IFS[0]=x git push origin master'], REPO_MASTER);
     nega(['a[0]=x gh pr create --fill'], REPO_FEAT, GH_PADRAO, LV7);
     libera(['a[0]=x git push -u origin feat/x', 'a[0]=x gh pr list'], REPO_FEAT);
@@ -5580,7 +5580,7 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
     libera(['cat > f.txt <<EOF\nuser ${USER} on $(hostname)\nEOF', 'cat > f.txt <<EOF\n${HOME} $((1+2))\nEOF',
       'cat > f.txt <<EOF\non $(hostname)\nEOF', 'cat > f.txt <<EOF\n$((1+2))\nEOF',
       'cat > s.sh <<EOF\n$(echo git) push origin master\nEOF'], REPO_FEAT);
-    // a substituicao do corpo ainda roda: push/checkout la dentro segue negado
+    // the body substitution still runs: push/checkout inside it stays denied
     nega(['cat <<EOF\nx $(git push origin master)\nEOF', 'cat <<EOF > s.sh\n${x:-$(git push origin master)}\nEOF',
       'cat <<EOF > s.sh\n`git push origin master`\nEOF', 'cat <<EOF > s.sh\n$(git checkout master)\nEOF\ngit push',
       'bash <<EOF\n$(echo git) push origin master\nEOF'], REPO_MASTER);
@@ -5597,11 +5597,11 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
       'set -- -Fquery=@q-pr.graphql; gh api graphql "$@"',
       'gh api repos/o/r/pulls "${a[@]}"',
       'gh api repos/o/r/pulls "x$@"',
-      // glob que casa arquivo com nome de flag (`touch ./-XPOST ./-ftitle=x ...`)
+      // glob that matches a file named like a flag (`touch ./-XPOST ./-ftitle=x ...`)
       'gh api repos/o/r/pulls *', 'gh api repos/o/r/pulls -*', 'gh api repos/o/r/pulls [-]X*',
       'gh api repos/o/r/pulls ?XPOST', 'gh api graphql *', 'gh api repos/o/r/pulls -?XPOST',
     ], REPO_FEAT);
-    // controles: expansão no MEIO de palavra entre aspas, literal, e `?` de query string seguem liberados
+    // controls: expansion in the MIDDLE of a quoted word, literal, and query string `?` stay allowed
     libera([
       'gh api "repos/o/r/pulls/$N/comments"', 'gh api "repos/$O/$R/issues/$N" --jq .title',
       'gh api repos/o/r/issues?state=open', "gh api repos/o/r/issues --jq '.[0].title'",

@@ -1,11 +1,11 @@
 /**
- * Regressão do hook `hooks/router-inject.sh` (UserPromptSubmit).
+ * Regression test of the `hooks/router-inject.sh` hook (UserPromptSubmit).
  *
- * O hook injeta o Router Protocol no topo do contexto — mas só em prompt com
- * intenção de trabalho. Os dois modos de falhar:
- *  - injetar em tudo: cada "oi" passa a custar o diretivo inteiro, em toda
- *    sessão de toda máquina;
- *  - injetar JSON quebrado: o Claude Code recebe lixo no lugar do contexto.
+ * The hook injects the Router Protocol at the top of the context — but only on a prompt with
+ * work intent. The two ways to fail:
+ *  - injecting on everything: every "hi" starts to cost the whole directive, in every
+ *    session on every machine;
+ *  - injecting broken JSON: Claude Code receives garbage in place of the context.
  */
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
@@ -17,11 +17,11 @@ import { after, describe, it } from 'node:test';
 
 const HOOK = resolve(dirname(fileURLToPath(import.meta.url)), '../../hooks/router-inject.sh');
 
-// CLAUDE_PROJECT_DIR herdado (npm test rodado de uma sessão aberta num repo com marcador) mudaria o resultado
+// inherited CLAUDE_PROJECT_DIR (npm test run from a session open in a repo with a marker) would change the result
 const { CLAUDE_PROJECT_DIR: _herdado, ...ENV_BASE } = process.env;
 
-// spawnCwd: o cwd do processo do hook (≠ cwd do payload). timeout: laço que não termina falha o teste em
-// vez de pendurar a suíte até o teto da CI.
+// spawnCwd: the cwd of the hook process (≠ cwd of the payload). timeout: a loop that does not end fails the test
+// instead of hanging the suite until the CI ceiling.
 function roda(prompt, { cwd, env, semEnv = [], spawnCwd } = {}) {
   const envFinal = { ...ENV_BASE, ...env };
   for (const k of semEnv) delete envFinal[k];
@@ -60,7 +60,7 @@ describe('router-inject — filtro de intenção', () => {
     }
   });
 
-  // Audit 2026-10-08 RC-09: sem âncora, o stem casava no meio da palavra.
+  // Audit 2026-10-08 RC-09: without an anchor, the stem matched in the middle of the word.
   it('não dispara com o stem no meio da palavra nem em meta-conversa', () => {
     for (const p of [
       'qual o address do servidor?',
@@ -99,10 +99,10 @@ describe('router-inject — filtro de intenção', () => {
   });
 });
 
-// Repo fora do padrão da casa opta por sair com `.auc-no-router` na raiz. O modo de
-// falhar que importa é o inverso: o marcador vazar e calar o Router nos outros repos.
+// A repo outside the house standard opts out with `.auc-no-router` at the root. The failure mode
+// that matters is the inverse: the marker leaking and silencing the Router in the other repos.
 describe('router-inject — marcador de repo fora da casa', () => {
-  // realpath: no macOS o tmpdir é symlink (/var → /private/var); o cwd do CC chega resolvido
+  // realpath: on macOS the tmpdir is a symlink (/var → /private/var); the CC cwd arrives resolved
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'router-inject-')));
   after(() => rmSync(base, { recursive: true, force: true }));
 
@@ -162,7 +162,7 @@ describe('router-inject — marcador de repo fora da casa', () => {
   });
 
   it('cwd relativo ou inválido não trava nem cala', () => {
-    // o processo roda em `base`, onde `optout` existe com marcador: relativo não é seguido
+    // the process runs in `base`, where `optout` exists with a marker: relative is not followed
     injeta(roda('implementa o parser', { cwd: 'optout', spawnCwd: base }), 'relativo');
     injeta(roda('implementa o parser', { cwd: null }), 'null');
     injeta(roda('implementa o parser', { cwd: join(base, 'nao-existe') }), 'dir inexistente');
@@ -187,10 +187,10 @@ describe('router-inject — contrato do hook', () => {
     assert.match(ctx, /docs-only/);
   });
 
-  // `printf | grep -q` sob pipefail: o grep sai no 1º match, o printf leva SIGPIPE e o `|| exit 0`
-  // engolia a injeção justamente no prompt grande que casa. O `\n` depois do match é o que arma o
-  // teste: sem ele a linha que casa só fecha no EOF, o grep lê tudo e o bug não dispara. A cauda
-  // precisa passar da capacidade do pipe (~64 KB).
+  // `printf | grep -q` under pipefail: grep exits at the 1st match, printf gets SIGPIPE and the `|| exit 0`
+  // swallowed the injection precisely on the large prompt that matches. The `\n` after the match is what arms the
+  // test: without it the matching line only closes at EOF, grep reads everything and the bug does not fire.
+  // The tail must exceed the pipe capacity (~64 KB).
   it('injeta em prompt grande que casa logo no início', () => {
     for (let i = 0; i < 3; i++) {
       const r = roda('fix no parser\n' + 'x'.repeat(300_000));

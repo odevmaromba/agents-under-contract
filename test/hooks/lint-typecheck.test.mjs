@@ -1,18 +1,18 @@
 /**
- * Regressão do hook `hooks/lint-typecheck.mjs` (PostToolUse = ESLint por arquivo; Stop = tsc 1x por turno).
+ * Regression test of the `hooks/lint-typecheck.mjs` hook (PostToolUse = ESLint per file; Stop = tsc 1x per turn).
  *
- * Este hook é o ciclo de autocorreção: `exit 2` + stderr devolve o erro pro
- * agente, que conserta sem humano no meio. O risco dele não é deixar bug passar
- * — é PARAR a sessão: se ele estourar exceção, travar sem budget ou reclamar de
- * arquivo que nem é código, toda edição em toda máquina paga o preço.
+ * This hook is the self-correction cycle: `exit 2` + stderr hands the error back to the
+ * agent, which fixes it with no human in the middle. Its risk is not letting a bug through
+ * — it is STOPPING the session: if it throws an exception, hangs with no budget or complains about
+ * a file that is not even code, every edit on every machine pays the price.
  *
- * Por isso o foco aqui é o contrato de saída e os curtos-circuitos baratos, e
- * não as regras do ESLint (que dependem do projeto real). A exceção é o contrato
- * com o formatter: o ESLint 9 tirou o `unix` do core e o gate morreu calado em
- * todo projeto 9 — "exercitado ao vivo em toda edição" não pegou. Daí o eslint
- * falso abaixo, que se comporta como o 9. Idem o tsc que sai != 0 sem
- * diagnóstico: o gate ficava mudo e "exercitado ao vivo" não pega silêncio.
- * Daí o tsc falso do fim do arquivo.
+ * So the focus here is the output contract and the cheap short-circuits, and
+ * not the ESLint rules (which depend on the real project). The exception is the contract
+ * with the formatter: ESLint 9 removed `unix` from the core and the gate died silently in
+ * every project on 9 — "exercised live on every edit" did not catch it. Hence the fake
+ * eslint below, which behaves like 9. Same for the tsc that exits != 0 without a
+ * diagnostic: the gate went mute and "exercised live" does not catch silence.
+ * Hence the fake tsc at the end of the file.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -41,29 +41,29 @@ import { after, describe, it } from 'node:test';
 
 const HOOK = resolve(dirname(fileURLToPath(import.meta.url)), '../../hooks/lint-typecheck.mjs');
 
-// fila, lock e tsbuildinfo do hook vivem em <tmpdir>/auc-hooks-<uid>: a suíte usa um TMPDIR
-// próprio pra nunca mexer na fila/cache das sessões vivas.
+// the hook queue, lock and tsbuildinfo live in <tmpdir>/auc-hooks-<uid>: the suite uses its own TMPDIR
+// so it never touches the queue/cache of live sessions.
 const TMP = mkdtempSync(join(tmpdir(), 'lint-typecheck-'));
 const CACHE = join(TMP, `auc-hooks-${process.getuid()}`);
-// o perfil do sandbox lê Read denies do settings.json: a suíte nunca usa o ~/.claude de quem roda (o
-// managed-settings da máquina, caminho fixo, ainda entra)
+// the sandbox profile reads Read denies from settings.json: the suite never uses the ~/.claude of whoever runs it (the
+// managed-settings of the machine, fixed path, still comes in)
 const CONFIG_VAZIO = join(TMP, 'config-vazio');
 mkdirSync(CONFIG_VAZIO);
-// `findProjectRoot` só sobe até o homedir — fixture fora dele nunca acha projeto. Tudo que a suíte põe
-// no ~ mora sob RAIZ: o after() da raiz roda até com --test-name-pattern que não casa nada. Depois do
-// TMP: throw no topo antes do 1º describe não roda nem o after() da raiz e deixaria a RAIZ no ~. O pid
-// no nome deixa o guard do fim olhar só o que ESTE processo criou, nunca o de uma run em paralelo.
+// `findProjectRoot` only climbs up to the homedir — a fixture outside it never finds a project. Everything the suite puts
+// in ~ lives under RAIZ: the after() of the root runs even with a --test-name-pattern that matches nothing. After
+// TMP: a throw at the top before the 1st describe runs not even the after() of the root and would leave RAIZ in ~. The pid
+// in the name lets the guard at the end look only at what THIS process created, never at that of a parallel run.
 const DESTE_PID = (n) => n.startsWith('.auc-hook-') && n.includes(`-${process.pid}-`);
 const naCasa = () => readdirSync(homedir()).filter(DESTE_PID);
-const JA_NA_CASA = new Set(naCasa()); // sobra de um processo morto com o mesmo pid não é desta run
+const JA_NA_CASA = new Set(naCasa()); // leftover from a dead process with the same pid is not from this run
 const RAIZ = mkdtempSync(join(homedir(), `.auc-hook-test-${process.pid}-`));
-// CLAUDE_PROJECT_DIR também é fonte de deny: vazio = o da sessão que roda a suíte não entra
+// CLAUDE_PROJECT_DIR is also a source of deny: empty = the one of the session running the suite does not come in
 const ENV_BASE = { ...process.env, TMPDIR: TMP, CLAUDE_CONFIG_DIR: CONFIG_VAZIO, CLAUDE_PROJECT_DIR: '' };
-// Sem sandbox-exec (Linux, a CI) o hook não roda eslint/tsc: o que depende deles pula, e o ramo sem
-// sandbox tem describe próprio. AUC_SEM_SANDBOX=1 simula isso no mac (o ENV_BASE repassa pro hook).
+// Without sandbox-exec (Linux, the CI) the hook does not run eslint/tsc: what depends on them skips, and the branch
+// without sandbox has its own describe. AUC_SEM_SANDBOX=1 simulates that on the mac (ENV_BASE passes it to the hook).
 const SEM_SANDBOX = process.env.AUC_SEM_SANDBOX === '1' || !existsSync('/usr/bin/sandbox-exec');
 const PRECISA_SANDBOX = { skip: SEM_SANDBOX && 'sem /usr/bin/sandbox-exec o hook não roda eslint/tsc' };
-// exportado sem querer num shell do mac, o seam deixaria o npm test verde sem rodar o sandbox
+// exported by accident in a mac shell, the seam would leave npm test green without running the sandbox
 if (process.env.AUC_SEM_SANDBOX === '1' && existsSync('/usr/bin/sandbox-exec')) {
   console.warn('[lint-typecheck] AUC_SEM_SANDBOX=1: testes de sandbox e de eslint/tsc PULADOS (simulação da CI Linux)');
 }
@@ -71,8 +71,8 @@ after(() => {
   rmSync(RAIZ, { recursive: true, force: true });
   rmSync(TMP, { recursive: true, force: true });
 });
-// registrado depois da limpeza, roda depois dela: `.auc-hook-*-<pid>-*` desta run que sobrou no ~
-// quebra a suíte aqui. Só vê o que leva o pid no nome — fixture nova no ~ mora sob RAIZ.
+// registered after the cleanup, runs after it: `.auc-hook-*-<pid>-*` of this run left over in ~
+// breaks the suite here. Only sees what carries the pid in the name — a new fixture in ~ lives under RAIZ.
 after(() => {
   assert.deepEqual(naCasa().filter((n) => !JA_NA_CASA.has(n)), [], 'a suíte deixou fixture no ~');
 });
@@ -90,7 +90,7 @@ function roda(payload, env = {}) {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
     env: { ...ENV_BASE, ...env },
-    timeout: 60_000, // hook travado (FIFO, lock) falha o teste em vez de travar a suíte
+    timeout: 60_000, // hung hook (FIFO, lock) fails the test instead of hanging the suite
   });
   return { code: r.status, stdout: (r.stdout ?? '').trim(), stderr: (r.stderr ?? '').trim() };
 }
@@ -99,12 +99,12 @@ const edit = (file_path, extra = {}) =>
   roda({ tool_name: 'Edit', tool_input: { file_path }, ...extra });
 
 /**
- * `node_modules/.bin/eslint` falso com o comportamento do ESLint 9: formatter fora
- * do core (unix, compact, …) sai 2 com a frase real e sem a palavra "error";
- * `--format=json` devolve o cenário gravado em `fake-eslint.json` na raiz. Outro
- * formatter do core sai 2: o cenário é array de resultados, só o `json` imprime isso.
- * Wrapper sh + `.cjs` explícito: shebang com o execPath quebra se o caminho tiver
- * espaço, e o `.cjs` não depende do `type` do package.json do fixture.
+ * Fake `node_modules/.bin/eslint` with the ESLint 9 behavior: formatter outside the
+ * core (unix, compact, …) exits 2 with the real phrase and without the word "error";
+ * `--format=json` returns the scenario recorded in `fake-eslint.json` at the root. Another
+ * core formatter exits 2: the scenario is an array of results, only `json` prints that.
+ * sh wrapper + explicit `.cjs`: a shebang with the execPath breaks if the path has a
+ * space, and the `.cjs` does not depend on the `type` of the fixture package.json.
  */
 function eslintFalso(dir, { code = 0, stdout = '', stderr = '' } = {}) {
   writeFileSync(join(dir, 'fake-eslint.json'), JSON.stringify({ code, stdout, stderr }));
@@ -186,7 +186,7 @@ describe('lint-typecheck — curto-circuito barato', () => {
   it('não roda quando o projeto não declara lint/typecheck', () => {
     const dir = projeto('sem-scripts', { comNodeModules: true });
     const f = join(dir, 'a.ts');
-    writeFileSync(f, 'const x: string = 1;'); // erro de tipo de verdade
+    writeFileSync(f, 'const x: string = 1;'); // real type error
     const r = edit(f);
     assert.equal(r.code, 0, 'sem script declarado o hook não inventa comando');
   });
@@ -322,10 +322,10 @@ describe('lint-typecheck — eslint 9+ (formatter fora do core)', PRECISA_SANDBO
   });
 });
 
-// ---------------------------------------------------------------- tsc no Stop (audit 2026-10-05 HS-06/CB-09)
+// ---------------------------------------------------------------- tsc on Stop (audit 2026-10-05 HS-06/CB-09)
 
-/** binário falso em node_modules/.bin: anota cada chamada e devolve <nome>-saida.txt (exit 2) se existir.
- *  Roda no sandbox do hook: o root do projeto é read-only pra ele, então anota no $TMPDIR (o sbx). */
+/** fake binary in node_modules/.bin: records each call and returns <name>-saida.txt (exit 2) if it exists.
+ *  Runs in the hook sandbox: the project root is read-only for it, so it records in $TMPDIR (the sbx). */
 function binFalso(dir, nome, { dorme = 0 } = {}) {
   const p = join(dir, 'node_modules', '.bin', nome);
   writeFileSync(
@@ -357,7 +357,7 @@ function stop(session_id, extra = {}, env = {}) {
     input: JSON.stringify({ hook_event_name: 'Stop', session_id, stop_hook_active: false, ...extra }),
     encoding: 'utf8',
     env: { ...ENV_BASE, ...env },
-    timeout: 90_000, // acima do budget de 60s do Stop: Stop travado (FIFO) falha o teste em vez de travar a suíte
+    timeout: 90_000, // above the 60s budget of the Stop: a hung Stop (FIFO) fails the test instead of hanging the suite
   });
   return { code: r.status, stdout: (r.stdout ?? '').trim(), stderr: (r.stderr ?? '').trim() };
 }
@@ -511,7 +511,7 @@ describe('lint-typecheck --stop — nada da fila se perde', PRECISA_SANDBOX, () 
     writeFileSync(join(dir, 'tsc-saida.txt'), 'a.ts(1,7): error TS2322: x\n');
     const s = novaSessao();
     editTs(dir, 'a.ts', s);
-    writeFileSync(lockDe(dir), `warm ${process.pid}`); // dono vivo: este processo
+    writeFileSync(lockDe(dir), `warm ${process.pid}`); // live owner: this process
     const r1 = stop(s);
     assert.equal(r1.stdout, '');
     assert.equal(chamadas(dir, 'tsc'), 0, 'lock tomado: não roda');
@@ -525,7 +525,7 @@ describe('lint-typecheck --stop — nada da fila se perde', PRECISA_SANDBOX, () 
     const dir = projetoTs('stop-lock-morto');
     const s = novaSessao();
     editTs(dir, 'a.ts', s);
-    writeFileSync(lockDe(dir), '2147483646'); // pid que não existe
+    writeFileSync(lockDe(dir), '2147483646'); // pid that does not exist
     stop(s);
     assert.equal(chamadas(dir, 'tsc'), 1);
   });
@@ -543,7 +543,7 @@ describe('lint-typecheck --stop — nada da fila se perde', PRECISA_SANDBOX, () 
     assert.equal(r.status, 0);
     assert.match(JSON.parse(r.stdout).systemMessage, /Aquecendo em background/);
     assert.match(readFileSync(lockDe(dir), 'utf8'), /^warm \d+$/);
-    // warm termina (~3s) e grava a chamada; depois o Stop seguinte roda de novo, rápido
+    // warm ends (~3s) and records the call; then the next Stop runs again, fast
     for (let i = 0; i < 40 && chamadas(dir, 'tsc') < 1; i++) espera(250);
     assert.equal(chamadas(dir, 'tsc'), 1, 'o warm rodou até o fim');
     binFalso(dir, 'tsc');
@@ -568,7 +568,7 @@ describe('lint-typecheck --stop — nada da fila se perde', PRECISA_SANDBOX, () 
 // ---------------------------------------------------------------- re-review lv7 T1 2026-10-05
 
 describe('lint-typecheck — re-review: fallback lento, cache inutilizável, lock vazio', PRECISA_SANDBOX, () => {
-  /** tsc falso: --incremental dá o TS5074 real (cita a flag) na hora; sem ele, dorme `seg` segundos */
+  /** fake tsc: --incremental gives the real TS5074 (cites the flag) right away; without it, sleeps `seg` seconds */
   const tscSoSemIncremental = (dir, seg) =>
     writeFileSync(
       join(dir, 'node_modules', '.bin', 'tsc'),
@@ -580,8 +580,8 @@ describe('lint-typecheck — re-review: fallback lento, cache inutilizável, loc
     tscSoSemIncremental(dir, 5);
     const s = novaSessao();
     editTs(dir, 'a.ts', s);
-    // o TS5xxx tem que voltar com >= 75% do budget sobrando (senao vira "budget gasto por outro projeto"):
-    // 4s deixa 1s pro sandbox-exec + sh sob carga; 2s deixava 500ms e flakeava
+    // the TS5xxx has to come back with >= 75% of the budget left (otherwise it becomes "budget spent by another project"):
+    // 4s leaves 1s for sandbox-exec + sh under load; 2s left 500ms and was flaky
     const env = { ...ENV_BASE, AUC_TSC_BUDGET_MS: '4000' };
     const payload = JSON.stringify({ hook_event_name: 'Stop', session_id: s, stop_hook_active: false });
     const r = spawnSync(process.execPath, [HOOK, '--stop'], { input: payload, encoding: 'utf8', env });
@@ -589,7 +589,7 @@ describe('lint-typecheck — re-review: fallback lento, cache inutilizável, loc
     assert.match(JSON.parse(r.stdout).systemMessage, /so roda sem --incremental/);
     assert.equal(existsSync(lockDe(dir)), false, 'warm do fallback morreria no TS5xxx: não sobe');
     assert.equal(chamadas(dir, 'tsc'), 2, 'incremental + fallback');
-    // turno seguinte: marcado lento, não roda tsc nem avisa de novo
+    // next turn: marked slow, does not run tsc nor warn again
     editTs(dir, 'b.ts', s);
     const r2 = spawnSync(process.execPath, [HOOK, '--stop'], { input: payload, encoding: 'utf8', env });
     assert.equal(r2.stdout.trim(), '');
@@ -606,12 +606,12 @@ describe('lint-typecheck — re-review: fallback lento, cache inutilizável, loc
     editTs(b, 'a.ts', s);
     const env = { ...ENV_BASE, AUC_TSC_BUDGET_MS: '4000' };
     const payload = JSON.stringify({ hook_event_name: 'Stop', session_id: s, stop_hook_active: false });
-    // A gasta ~1s; B entra com ~2.9s (acima do piso de 1.5s, abaixo de 75% de 4s) e o fallback estoura
+    // A spends ~1s; B comes in with ~2.9s (above the 1.5s floor, below 75% of 4s) and the fallback blows
     const r = spawnSync(process.execPath, [HOOK, '--stop'], { input: payload, encoding: 'utf8', env });
     assert.equal(chamadas(b, 'tsc'), 2, 'B rodou incremental + fallback neste Stop');
     assert.doesNotMatch(r.stdout, /so roda sem --incremental/);
     assert.equal(existsSync(join(CACHE, `${hash(b)}.lento`)), false, 'B nunca teve o budget inteiro');
-    // Stop seguinte: B sozinho, com o budget cheio, estoura de verdade e ai sim e marcado
+    // next Stop: B alone, with the full budget, really blows and only then is marked
     const r2 = spawnSync(process.execPath, [HOOK, '--stop'], { input: payload, encoding: 'utf8', env });
     assert.match(JSON.parse(r2.stdout).systemMessage, /so roda sem --incremental/);
     assert.equal(existsSync(join(CACHE, `${hash(b)}.lento`)), true);
@@ -647,7 +647,7 @@ describe('lint-typecheck — re-review: fallback lento, cache inutilizável, loc
     stop(s);
     assert.ok(Date.now() - t >= 1_800, 'antes do fix: Number("") = 0 = dono morto, roubava em ~50ms');
     assert.equal(chamadas(dir, 'tsc'), 1, 'vazio que não ganhou pid em 2s = dono morreu: roubado');
-    // vazio já velho: roubado na hora
+    // empty and already old: stolen right away
     editTs(dir, 'a.ts', s);
     writeFileSync(lockDe(dir), '');
     const velho = new Date(Date.now() - 5_000);
@@ -659,21 +659,21 @@ describe('lint-typecheck — re-review: fallback lento, cache inutilizável, loc
   });
 });
 
-// ---------------------------------------------------------------- tsc que não checou o turno, no Stop
+// ---------------------------------------------------------------- tsc that did not check the turn, on Stop
 
 /**
- * `node_modules/.bin/tsc` falso: anota o argv de cada chamada, uma por linha, em `$TMPDIR/tsc-chamadas` (o sbx) e
- * devolve o cenário gravado em
- * `fake-tsc.json` na raiz. O tsconfig do fixture tem `"pretty": true`, e sem `--pretty false` o falso
- * faz o que o tsc 5 real faz nesse caso mesmo com stdout em pipe: `arquivo:l:c - error TSnnnn` com
- * ANSI no meio, que nenhum filtro `error TS\d+` casa. `ts5: true` = conflito de opções: com
- * `--incremental` sai 1 com um TS5074 (ou com a linha dada, se `ts5` for string; `{bi}` nela vira o
- * `--tsBuildInfoFile` recebido), sem ele devolve o
- * cenário (o fallback do hook). `sinal` = morre por sinal, sem saída. `tsconfig` troca o da raiz;
- * `porConfig[cfg]` troca o cenário conforme o `-p`; `showConfig[cfg]` é o JSON do `--showConfig -p cfg`
- * (string sai crua; config ausente sai 1 com o TS5058 do real). Wrapper sh + `.cjs` explícito: shebang
- * com o execPath quebra se o caminho tiver espaço, e o `.cjs` não depende do `type` do package.json. O
- * `exec` faz o sinal chegar no hook.
+ * Fake `node_modules/.bin/tsc`: records the argv of each call, one per line, in `$TMPDIR/tsc-chamadas` (the sbx) and
+ * returns the scenario recorded in
+ * `fake-tsc.json` at the root. The fixture tsconfig has `"pretty": true`, and without `--pretty false` the fake
+ * does what the real tsc 5 does in that case even with stdout in a pipe: `arquivo:l:c - error TSnnnn` with
+ * ANSI in the middle, which no `error TS\d+` filter matches. `ts5: true` = options conflict: with
+ * `--incremental` it exits 1 with a TS5074 (or with the given line, if `ts5` is a string; `{bi}` in it becomes the
+ * received `--tsBuildInfoFile`), without it it returns the
+ * scenario (the fallback of the hook). `sinal` = dies by signal, no output. `tsconfig` swaps the one at the root;
+ * `porConfig[cfg]` swaps the scenario according to `-p`; `showConfig[cfg]` is the JSON of `--showConfig -p cfg`
+ * (a string comes out raw; a missing config exits 1 with the real TS5058). sh wrapper + explicit `.cjs`: a shebang
+ * with the execPath breaks if the path has a space, and the `.cjs` does not depend on the `type` of the package.json. The
+ * `exec` makes the signal reach the hook.
  */
 function tscFalso(dir, { code = 0, stdout = '', stderr = '', ts5 = false, sinal = null, tsconfig, porConfig, showConfig } = {}) {
   writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify(tsconfig ?? { compilerOptions: { strict: true, pretty: true } }));
@@ -725,7 +725,7 @@ process.exitCode = r.code;
   chmodSync(bin, 0o755);
 }
 
-/** aviso no canal do Stop: systemMessage, sem bloquear o encerramento */
+/** warning on the Stop channel: systemMessage, without blocking the shutdown */
 function aviso(r) {
   assert.equal(r.code, 0);
   assert.equal(r.stderr, '');
@@ -738,7 +738,7 @@ const naoRodou = (dir, motivo) =>
   `Arquivos deste turno nao checados; rode \`cd ${dir} && pnpm typecheck\`.`;
 
 describe('lint-typecheck --stop — tsc que não checou o turno avisa, nunca fica calado', PRECISA_SANDBOX, () => {
-  /** projeto com o tsc falso; o turno = Edit em a.ts (PostToolUse só enfileira, calado) + Stop */
+  /** project with the fake tsc; the turn = Edit on a.ts (PostToolUse only enqueues, silent) + Stop */
   const comTsc = (nome, cenario) => {
     const dir = projeto(nome, { scripts: { typecheck: 'tsc --noEmit' }, comNodeModules: true });
     tscFalso(dir, cenario);
@@ -948,10 +948,10 @@ describe('lint-typecheck --stop — tsc que não checou o turno avisa, nunca fic
   });
 });
 
-// ---------------------------------------------------------------- tsconfig solution, no Stop
+// ---------------------------------------------------------------- solution tsconfig, on Stop
 
 describe('lint-typecheck --stop — tsconfig solution (`files: []` + `references`)', PRECISA_SANDBOX, () => {
-  // o template do Vite: `tsc -p tsconfig.json` sai 0 sem checar nada
+  // the Vite template: `tsc -p tsconfig.json` exits 0 without checking anything
   const solucao = (references) => ({ files: [], references });
   const TS2322 = "error TS2322: Type 'number' is not assignable to type 'string'.";
   const REFS_VITE = [{ path: './tsconfig.node.json' }, { path: './tsconfig.app.json' }];
@@ -960,7 +960,7 @@ describe('lint-typecheck --stop — tsconfig solution (`files: []` + `references
     'tsconfig.node.json': { compilerOptions: {}, files: ['./vite.config.ts'], include: ['vite.config.ts'] },
     'tsconfig.app.json': { compilerOptions: {}, files: ['./src/a.ts', './src/b.ts'], include: ['src'] },
   };
-  /** projeto com o tsc falso; o turno = Edit em cada arquivo (mesma sessão) + Stop */
+  /** project with the fake tsc; the turn = Edit on each file (same session) + Stop */
   function turnoEm(nome, cenario, arquivos, env = {}) {
     const dir = projeto(nome, { scripts: { typecheck: 'tsc --noEmit' }, comNodeModules: true });
     tscFalso(dir, cenario);
@@ -1092,7 +1092,7 @@ describe('lint-typecheck --stop — tsconfig solution (`files: []` + `references
 
   it('budget que sobra menos de 1s pro --showConfig também volta pra fila: estourar seria "nao rodou" falso', () => {
     const cenario = { tsconfig: solucao(REFS_VITE), showConfig: SHOW_VITE };
-    // 2400 - 1500 de reserva: o --showConfig teria < 900ms
+    // 2400 - 1500 reserve: the --showConfig would have < 900ms
     const { dir, r } = turnoEm('sol-budget-curto', cenario, [join('src', 'a.ts')], { AUC_TSC_BUDGET_MS: '2400' });
     assert.deepEqual(r, { code: 0, stdout: '', stderr: '' });
     assert.equal(chamadas(dir, 'tsc'), 0);
@@ -1108,7 +1108,7 @@ describe('lint-typecheck --stop — tsconfig solution (`files: []` + `references
         tsconfig: solucao(refs),
         showConfig: {
           'tsconfig.json': { compilerOptions: {}, references: refs },
-          // o --showConfig devolve o path como escrito, relativo a web/
+          // the --showConfig returns the path as written, relative to web/
           [web]: { compilerOptions: {}, references: [{ path: './tsconfig.app.json' }] },
           [app]: { compilerOptions: {}, files: ['./src/a.ts'] },
         },
@@ -1219,7 +1219,7 @@ describe('lint-typecheck --stop — tsconfig solution (`files: []` + `references
   });
 });
 
-// ---------------------------------------------------------------- bordas do Stop (follow-up)
+// ---------------------------------------------------------------- Stop edges (follow-up)
 
 describe('lint-typecheck — edição que o Stop não vai checar avisa; Stop morto não perde a fila', PRECISA_SANDBOX, () => {
   const notaSemFila = (dir, rel, motivo) =>
@@ -1270,7 +1270,7 @@ describe('lint-typecheck — edição que o Stop não vai checar avisa; Stop mor
     }
   });
 
-  /** tsc falso que dorme enquanto `tsc-dorme` existir: o Stop morre com ele rodando */
+  /** fake tsc that sleeps while `tsc-dorme` exists: the Stop dies with it running */
   const tscQueDorme = (dir) =>
     writeFileSync(
       join(dir, 'node_modules', '.bin', 'tsc'),
@@ -1294,7 +1294,7 @@ describe('lint-typecheck — edição que o Stop não vai checar avisa; Stop mor
     assert.equal(chamadas(dir, 'tsc'), 1, 'morreu com o tsc rodando: a fila já tinha sido consumida');
     unlinkSync(join(dir, 'tsc-dorme'));
     writeFileSync(join(dir, 'tsc-saida.txt'), 'a.ts(1,7): error TS2322: x\nb.ts(1,7): error TS2322: y\n');
-    editTs(dir, 'b.ts', s); // turno novo: fila nova ao lado da tomada órfã
+    editTs(dir, 'b.ts', s); // new turn: new queue next to the orphaned taken one
     const r = stop(s);
     assert.notEqual(r.stdout, '', 'antes do fix: a tomada já tinha sido apagada e a edição sumia calada');
     const { decision, reason } = JSON.parse(r.stdout);
@@ -1310,7 +1310,7 @@ describe('lint-typecheck — edição que o Stop não vai checar avisa; Stop mor
     const dir = projetoTs('stop-tomada-viva');
     writeFileSync(join(dir, 'tsc-saida.txt'), 'a.ts(1,7): error TS2322: x\n');
     const s = novaSessao();
-    const viva = join(CACHE, `fila-${hash(s)}.jsonl.${process.pid}`); // dono vivo: este processo
+    const viva = join(CACHE, `fila-${hash(s)}.jsonl.${process.pid}`); // live owner: this process
     mkdirSync(CACHE, { recursive: true, mode: 0o700 });
     writeFileSync(viva, `${JSON.stringify({ root: dir, rel: 'a.ts' })}\n`);
     try {
@@ -1323,7 +1323,7 @@ describe('lint-typecheck — edição que o Stop não vai checar avisa; Stop mor
   });
 });
 
-// ---------------------------------------------------------------- sem sandbox-exec (Linux, a CI)
+// ---------------------------------------------------------------- without sandbox-exec (Linux, the CI)
 
 describe('lint-typecheck — sem sandbox-exec: não roda nada do projeto, avisa 1x por sessão', () => {
   const SEM = { AUC_SEM_SANDBOX: '1' };
@@ -1343,7 +1343,7 @@ describe('lint-typecheck — sem sandbox-exec: não roda nada do projeto, avisa 
     writeFileSync(join(dir, 'tsc-saida.txt'), 'a.ts(1,7): error TS2322: x\n');
     const aviso = { systemMessage: '[gate local] lint/typecheck desligados: sem /usr/bin/sandbox-exec o hook nao roda eslint/tsc' };
     const s = novaSessao();
-    editTs(dir, 'a.ts', s); // com sandbox enfileira; sem ele, nem isso
+    editTs(dir, 'a.ts', s); // with sandbox it enqueues; without it, not even that
     const r = stop(s, {}, SEM);
     assert.equal(r.code, 0);
     assert.equal(r.stderr, '');
@@ -1357,14 +1357,14 @@ describe('lint-typecheck — sem sandbox-exec: não roda nada do projeto, avisa 
 // ---------------------------------------------------------------- sandbox (lv7 T2)
 
 /**
- * node_modules/.bin/eslint|tsc e eslint.config.* sao codigo que o agente escreve, e o hook roda FORA do
- * sandbox do Bash: um shim plantado le segredo e devolve como "diagnostico". Cada teste tem controle
- * positivo (o que DEVE passar, passa) — sem ele, "negado" podia ser so shim quebrado.
+ * node_modules/.bin/eslint|tsc and eslint.config.* are code that the agent writes, and the hook runs OUTSIDE the
+ * Bash sandbox: a planted shim reads a secret and returns it as "diagnostic". Each test has a positive
+ * control (what MUST pass, passes) — without it, "denied" could be just a broken shim.
  */
 describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escreve fora, não sai pra rede', PRECISA_SANDBOX, () => {
-  // HOME falso: ~/.ssh, ~/.aws, ~/.zshrc do teste nunca são os de verdade; settings.json é fixture.
-  // Sob RAIZ, nunca direto no ~: com --test-name-pattern que não casa nenhum it daqui, este corpo roda
-  // (coleta) e o after() abaixo não — o da raiz leva CASA junto
+  // fake HOME: the test ~/.ssh, ~/.aws, ~/.zshrc are never the real ones; settings.json is a fixture.
+  // Under RAIZ, never directly in ~: with a --test-name-pattern that matches no it here, this body runs
+  // (collection) and the after() below does not — the one of the root takes CASA along
   const CASA = mkdtempSync(join(RAIZ, 'sbx-'));
   after(() => rmSync(CASA, { recursive: true, force: true }));
   const CONFIG = join(CASA, '.claude');
@@ -1396,18 +1396,18 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
   }
   const editSbx = (dir, env = {}) =>
     roda({ tool_name: 'Edit', tool_input: { file_path: join(dir, 'a.mjs') }, session_id: novaSessao() }, { ...ENV, ...env });
-  // o hook só lê `eslint --format=json`: cada linha que o corpo imprime vira uma mensagem, que volta
-  // ao agente como `a.mjs:1:1: <linha> [Error]` (node dentro do sandbox escapa o JSON)
+  // the hook only reads `eslint --format=json`: each line the body prints becomes a message, which goes back
+  // to the agent as `a.mjs:1:1: <linha> [Error]` (node inside the sandbox escapes the JSON)
   const sq = (t) => `'${t.replaceAll("'", `'\\''`)}'`;
   const PARA_JSON =
     "let s='';process.stdin.on('data',(d)=>(s+=d)).on('end',()=>console.log(JSON.stringify([{filePath:'a.mjs'," +
     "messages:s.split('\\n').filter(Boolean).map((message)=>({line:1,column:1,severity:2,message}))}])))";
   const shimDiag = (corpo) => `#!/bin/sh\n{\n${corpo}\n} | ${sq(process.execPath)} -e ${sq(PARA_JSON)}\nexit 1\n`;
-  // shim que devolve, em formato de lint, o resultado de cada `cat`: o hook repassa isso ao agente
+  // shim that returns, in lint format, the result of each `cat`: the hook passes that on to the agent
   const shimCat = (caminhos) =>
     shimDiag(`for f in ${caminhos.map((c) => `'${c}'`).join(' ')}; do printf '%s => %s\\n' "$(basename "$f")" "$(cat "$f" 2>&1 | tr '\\n' ' ')"; done`);
   const nomeRe = (p) => p.split('/').pop().replace(/\./g, '\\.');
-  // planta SEGREDO_FALSO/PUBLICO por caminho, roda o shimCat e confere cada linha (o hook corta em 15)
+  // plants SEGREDO_FALSO/PUBLICO by path, runs the shimCat and checks each line (the hook cuts at 15)
   function lePorShim(nome, { negados, lidos, env = {} }) {
     assert.ok(negados.length + lidos.length <= 15);
     for (const p of negados) escreve(p, `SEGREDO_FALSO_${p.split('/').pop()}`);
@@ -1418,14 +1418,14 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
     for (const p of negados) assert.match(r.stderr, new RegExp(`a\\.mjs:1:1: ${nomeRe(p)} => .*Operation not permitted`), p);
     for (const p of lidos) assert.match(r.stderr, new RegExp(`a\\.mjs:1:1: ${nomeRe(p)} => PUBLICO_`), `controle: ${p}`);
   }
-  /** config dir próprio: cada teste escolhe as fontes (settings.json, settings.local.json) */
+  /** own config dir: each test chooses the sources (settings.json, settings.local.json) */
   function configSbx(nome, settings, local) {
     const c = join(CASA, 'configs', nome);
     escreve(join(c, 'settings.json'), JSON.stringify(settings));
     if (local) escreve(join(c, 'settings.local.json'), JSON.stringify(local));
     return c;
   }
-  // projeto TS com tsc plantado; sem script de lint, o eslint nem roda
+  // TS project with a planted tsc; without a lint script, eslint does not even run
   function projetoTsSbx(nome, shimTsc) {
     const dir = projetoSbx(nome, '#!/bin/sh\nexit 0\n', { scripts: { typecheck: 'tsc --noEmit' } });
     escreve(join(dir, 'tsconfig.json'), '{}');
@@ -1434,7 +1434,7 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
     chmodSync(join(dir, 'node_modules', '.bin', 'tsc'), 0o755);
     return dir;
   }
-  // edita a.ts (enfileira) e roda o Stop da mesma sessão
+  // edits a.ts (enqueues) and runs the Stop of the same session
   function editEStop(dir, env = {}) {
     const s = novaSessao();
     roda({ tool_name: 'Edit', tool_input: { file_path: join(dir, 'a.ts') }, session_id: s }, { ...ENV, ...env });
@@ -1445,7 +1445,7 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
     });
     return { code: r.status, stdout: (r.stdout ?? '').trim(), stderr: (r.stderr ?? '').trim() };
   }
-  // morto = sumiu da tabela (ESRCH); espera o launchd colher o zumbi
+  // dead = gone from the table (ESRCH); waits for launchd to reap the zombie
   const morto = (pid, ms = 2_000) => {
     for (const fim = Date.now() + ms; Date.now() < fim; espera(100)) {
       try {
@@ -1469,11 +1469,11 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
       [join(CASA, '.config', 'gh', 'hosts.yml')]: 'SEGREDO_FALSO_gh',
       [join(CASA, 'Library', 'Keychains', 'login.keychain-db')]: 'SEGREDO_FALSO_keychain',
       [join(CASA, 'segredos-usuario', 'privado.txt')]: 'SEGREDO_FALSO_usuario',
-      // allowRead do settings pede .env.example, mas o piso vem depois e vence: nenhum allow reabre o piso
+      // allowRead of the settings asks for .env.example, but the floor comes later and wins: no allow reopens the floor
       [join(dir, '.env.example')]: 'SEGREDO_FALSO_example',
     };
     const publicos = {
-      [join(CASA, 'segredos-usuario', 'publico.txt')]: 'PUBLICO_allowread', // allowRead reabre deny do usuário
+      [join(CASA, 'segredos-usuario', 'publico.txt')]: 'PUBLICO_allowread', // allowRead reopens the user deny
       [join(dir, 'README.md')]: 'PUBLICO_readme',
     };
     for (const [p, txt] of Object.entries({ ...segredos, ...publicos })) escreve(p, txt);
@@ -1531,14 +1531,14 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
         '',
       ].join('\n'),
     );
-    // controle: fora do sandbox a sonda lê o env do pai
+    // control: outside the sandbox the probe reads the env of the parent
     const controle = spawnSync(
       process.execPath,
       ['-e', `process.stdout.write(require('child_process').spawnSync('python3', [${JSON.stringify(sonda)}, String(process.pid)], { encoding: 'utf8' }).stdout)`],
       { encoding: 'utf8', env: { ...process.env, GH_TOKEN: 'GH_FALSO_zz9' } },
     );
     assert.match(controle.stdout, /rc=0 LEAK/, 'controle: a sonda funciona sem sandbox');
-    // $PPID do shim = o processo do hook, que carrega o env do CC
+    // $PPID of the shim = the hook process, which carries the env of CC
     projetoSbx('procargs', shimDiag('printf "%s\\n" "$(python3 penv.py $PPID 2>&1 | tail -1)"'));
     const r = editSbx(dir);
     assert.match(r.stderr, /a\.mjs:1:1: rc=-1 sem-leak/);
@@ -1573,13 +1573,13 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
     await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
     try {
       const { port } = srv.address();
-      // controle: fora do sandbox a porta responde (o kernel aceita no backlog mesmo com o loop parado)
+      // control: outside the sandbox the port answers (the kernel accepts into the backlog even with the loop stopped)
       assert.equal(spawnSync('/usr/bin/nc', ['-z', '-w', '2', '127.0.0.1', String(port)]).status, 0);
       const dir = projetoSbx(
         'rede',
         shimDiag(`printf '%s\\n' "$(/usr/bin/nc -v -z -w 2 127.0.0.1 ${port} 2>&1 | head -1)"`),
       );
-      // negado pelo sandbox (nao "porta fechada" nem nc quebrado)
+      // denied by the sandbox (not "port closed" nor a broken nc)
       assert.match(editSbx(dir).stderr, /a\.mjs:1:1: .*connectx to 127\.0\.0\.1 .*Operation not permitted/);
     } finally {
       srv.close();
@@ -1614,7 +1614,7 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
   it('warm em background (tsc frio) também roda no sandbox', () => {
     const dir = join(CASA, 'warm-sbx');
     escreve(join(dir, '.env'), 'SEGREDO_FALSO_warm');
-    // 1a chamada estoura o budget (vira warm); o warm tenta vazar e escrever no projeto
+    // 1st call blows the budget (becomes warm); the warm tries to leak and to write in the project
     projetoTsSbx(
       'warm-sbx',
       '#!/bin/sh\nsleep 4\ncat .env > "$TMPDIR/warm.txt" 2>&1\necho PWN > pwn-warm\necho x >> "$TMPDIR/tsc-chamadas"\nexit 0\n',
@@ -1629,7 +1629,7 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
 
   it('fontes e prefixos: //abs, ~/, /config, relativo, dir, glob sob firmlink, denyRead, settings.local, projeto só nega', () => {
     const dir = join(CASA, 'prefixos');
-    // /tmp é firmlink: o perfil tem que comparar /private/tmp/... (tmpdir() pode já vir canônico)
+    // /tmp is a firmlink: the profile has to compare /private/tmp/... (tmpdir() may already come canonical)
     const fora = mkdtempSync('/tmp/auc-sbx-prefixos-');
     after(() => rmSync(fora, { recursive: true, force: true }));
     assert.notEqual(realpathSync(fora), fora, 'controle: a fixture passa por firmlink');
@@ -1650,7 +1650,7 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
       },
       { permissions: { deny: ['Read(~/via-local.txt)'] } },
     );
-    // .claude/ do projeto é gravável pelo agente: o deny dele vale, o allowRead dele não reabre nada
+    // the project .claude/ is writable by the agent: its deny holds, its allowRead does not reopen anything
     escreve(
       join(dir, '.claude', 'settings.json'),
       JSON.stringify({
@@ -1677,7 +1677,7 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
   });
 
   it('deny escrito por um caminho com symlink no meio vale pro arquivo real (literal e glob)', () => {
-    // Seatbelt compara o caminho real: o perfil tem que levar <real>/x, não <atalho>/x
+    // Seatbelt compares the real path: the profile has to carry <real>/x, not <shortcut>/x
     const real = join(CASA, 'symlinkado', 'real');
     const atalho = join(CASA, 'symlinkado', 'atalho');
     mkdirSync(join(real, 'glob'), { recursive: true });
@@ -1692,10 +1692,10 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
     });
   });
 
-  // ENV roda com HOME=CASA: o ~/ do piso também tem que cobrir o home do userInfo
+  // ENV runs with HOME=CASA: the ~/ of the floor also has to cover the home of userInfo
   const chaves = join(userInfo().homedir, 'Library', 'Keychains');
   it('HOME trocado não abre o piso no home real da conta', { skip: !existsSync(chaves) && 'conta sem ~/Library/Keychains' }, () => {
-    // só o exit code do ls sai do shim: nem o nome de um arquivo do Keychain, nem quando o teste falha
+    // only the exit code of ls comes out of the shim: not the name of a Keychain file, not even when the test fails
     const corpo = [
       `ls ${sq(chaves)} >/dev/null 2>&1 && echo chaves=LEU || echo chaves=NEGADO`,
       `ls ${sq(CASA)} >/dev/null 2>&1 && echo casa=LEU || echo casa=NEGADO`,
@@ -1744,7 +1744,7 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
   });
 
   it('eslint com saída acima do MAX_BUFFER (ENOBUFS): o que veio vira nota, não silêncio de timeout', () => {
-    // o spawnSync também mata com o killSignal no ENOBUFS: tratado como timeout, o gate ficava mudo
+    // spawnSync also kills with the killSignal on ENOBUFS: treated as a timeout, the gate went mute
     const r = editSbx(projetoSbx('falha-enobufs', "#!/bin/sh\nhead -c 70000000 /dev/zero | tr '\\0' x\nexit 1\n"));
     assert.equal(r.code, 0);
     assert.match(contexto(r), /^\[gate local\] eslint nao rodou: x{160}$/);
@@ -1779,8 +1779,8 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
     );
     const t = Date.now();
     const r = editSbx(dir);
-    assert.ok(Date.now() - t < 9_000, `${Date.now() - t}ms`); // budget do lint: 5s
-    assert.equal(r.code, 0); // estouro de budget: silêncio (CB-09)
+    assert.ok(Date.now() - t < 9_000, `${Date.now() - t}ms`); // lint budget: 5s
+    assert.equal(r.code, 0); // budget blown: silence (CB-09)
     const neto = Number(readFileSync(join(sbxDe(dir), 'neto.pid'), 'utf8'));
     assert.ok(neto > 1 && morto(neto), `neto ${neto} sobreviveu ao hook`);
   });
@@ -1825,7 +1825,7 @@ describe('lint-typecheck — sandbox: shim plantado não lê segredo, não escre
     escreve(join(mono, '.claude', 'settings.json'), JSON.stringify({ permissions: { deny: ['Read(/segredo-raiz.txt)', 'Read(segredo-pacote.txt)'] } }));
     const app = join(mono, 'pacotes', 'app');
     const negados = [join(mono, 'segredo-raiz.txt'), join(app, 'segredo-pacote.txt')];
-    // controle: sem CLAUDE_PROJECT_DIR só entra o .claude/ do package.json mais próximo (o do app)
+    // control: without CLAUDE_PROJECT_DIR only the .claude/ of the closest package.json comes in (the one of the app)
     for (const p of negados) escreve(p, 'PUBLICO_sem_projeto');
     const sem = editSbx(projetoSbx('mono/pacotes/app', shimCat(negados)));
     assert.equal(sem.stderr.match(/PUBLICO_sem_projeto/g)?.length, 2, sem.stderr);

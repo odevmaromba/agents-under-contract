@@ -1,32 +1,32 @@
 #!/usr/bin/env node
 /**
- * PreToolUse (Bash | Edit | Write | MultiEdit | shell do MCP lean-ctx) — guardas de filesystem.
+ * PreToolUse (Bash | Edit | Write | MultiEdit | lean-ctx MCP shell) — filesystem guards.
  *
- * Tres jobs (silencioso quando nada se aplica):
- *  1. delecao recursiva fora de ~/dev e /tmp -> deny (fail-closed em alvo indeterminavel)
- *  2. escrita em .env* (Bash ou tool de edicao) -> ask (confirmacao humana)
- *  3. git push --force em main/master -> deny com motivo explicito
+ * Three jobs (silent when nothing applies):
+ *  1. recursive deletion outside ~/dev and /tmp -> deny (fail-closed on an indeterminate target)
+ *  2. write to .env* (Bash or edit tool) -> ask (human confirmation)
+ *  3. git push --force on main/master -> deny with an explicit reason
  *
- * ESCOPO HONESTO do job 1: cobre `rm -r`, `find -delete`/`-exec rm`, `git clean -fd`,
- * `rsync --delete` e interpretador com codigo inline destrutivo (`node -e fs.rmSync`,
- * `python3 -c shutil.rmtree`, ...). NAO e sandbox: um binario proprio, um script ja
- * gravado em disco ou uma syscall via FFI passam. O guard reduz o acidente comum, nao
- * detem um agente decidido a apagar coisa.
+ * HONEST SCOPE of job 1: covers `rm -r`, `find -delete`/`-exec rm`, `git clean -fd`,
+ * `rsync --delete` and an interpreter with destructive inline code (`node -e fs.rmSync`,
+ * `python3 -c shutil.rmtree`, ...). It is NOT a sandbox: a custom binary, a script already
+ * saved on disk or a syscall via FFI get through. The guard reduces the common accident, it does not
+ * stop an agent determined to delete things.
  *
- * Complementa (nao substitui) pr-gate.sh: aquele cuida do gate lv7, push direto em
- * main/master e LEITURA de secrets via Bash. Aqui e ESCRITA + delecao.
+ * Complements (does not replace) pr-gate.sh: that one handles the lv7 gate, direct push to
+ * main/master and READING of secrets via Bash. Here it is WRITING + deletion.
  *
- * Contrato (docs oficiais, CC 2.1.234): exit 0 + JSON
+ * Contract (official docs, CC 2.1.234): exit 0 + JSON
  *   { hookSpecificOutput: { hookEventName: "PreToolUse",
  *                           permissionDecision: "allow"|"deny"|"ask",
  *                           permissionDecisionReason: string } }
  *
- * Shell do MCP lean-ctx (`mcp__lean-ctx__ctx_shell` / `mcp__lean-ctx__shell`, audit 2026-10-05
- * MC-01): mesma superficie do Bash, por fora das deny rules `Bash(...)`. `cwd` e `env` sao
- * parametros da tool; sem `cwd` o lean-ctx roda num dir persistido entre chamadas que o hook nao
- * ve, entao alvo relativo de delecao e force push sem refspec viram deny.
+ * lean-ctx MCP shell (`mcp__lean-ctx__ctx_shell` / `mcp__lean-ctx__shell`, audit 2026-10-05
+ * MC-01): same surface as Bash, outside the `Bash(...)` deny rules. `cwd` and `env` are
+ * tool parameters; without `cwd` lean-ctx runs in a dir persisted between calls that the hook does not
+ * see, so a relative deletion target and a force push without a refspec become deny.
  *
- * Pausar: export AUC_HOOKS_OFF=1
+ * Pause: export AUC_HOOKS_OFF=1
  */
 
 import { spawnSync } from 'node:child_process';
@@ -38,13 +38,13 @@ const HOME = homedir();
 const ALLOWED_RM_ROOTS = [`${HOME}/dev`, '/tmp', '/private/tmp', '/var/folders'];
 const ENV_FILE = /(^|[/\\])\.env(\.[A-Za-z0-9_-]+)?$/;
 
-/** prefixos que apenas embrulham o comando real (`sudo rm`, `xargs rm`, `env FOO=1 rm`) */
+/** prefixes that only wrap the real command (`sudo rm`, `xargs rm`, `env FOO=1 rm`) */
 const PREFIXOS = /^(sudo|doas|rtk|command|env|nice|time|timeout|nohup|stdbuf|xargs|builtin|exec)$/;
 
 /**
- * Flags de prefixo que consomem o token seguinte como valor. Por prefixo, nao
- * lista unica: `env -i` NAO tem valor (e `-i` na lista comia o `rm` seguinte,
- * deixando `env -i rm -rf ~/x` passar).
+ * Prefix flags that consume the next token as a value. Per prefix, not a
+ * single list: `env -i` has NO value (and `-i` in the list ate the following `rm`,
+ * letting `env -i rm -rf ~/x` through).
  */
 const FLAG_COM_VALOR = {
   xargs: /^-(I|n|P|s|L|E|d|a)$/,
@@ -54,17 +54,17 @@ const FLAG_COM_VALOR = {
   stdbuf: /^-(i|o|e)$/,
 };
 
-/** chamadas destrutivas em codigo inline de interpretador */
+/** destructive calls in inline interpreter code */
 const DESTRUTIVO_INLINE =
   /(shutil\.rmtree|os\.removedirs|os\.rmdir|rmtree|rmSync|rmdirSync|unlinkSync|FileUtils\.rm_r|File\.delete|remove_tree)/;
 
 const INTERPRETADOR = /^(node|deno|bun|python|python2|python3|perl|ruby|php|osascript)$/;
 
 /**
- * Wrappers que rodam o resto como comando sem a forma `wrapper cmd...` (lv7 T2 item 4, T1 N1):
- * `rtk proxy|err|test|summary <cmd>`, `rtk run <args>` / `-c <str>` e `lean-ctx|lcx -c|raw <str>`
- * (viram `sh -c`), e os runners de pacote (`npx`, `pnpm exec`, `uv run`...). Sem desembrulhar,
- * `rtk proxy rm -rf ~/x` tinha `proxy` como comando e passava. Mesma tabela do pr-gate.sh.
+ * Wrappers that run the rest as a command without the `wrapper cmd...` form (lv7 T2 item 4, T1 N1):
+ * `rtk proxy|err|test|summary <cmd>`, `rtk run <args>` / `-c <str>` and `lean-ctx|lcx -c|raw <str>`
+ * (they become `sh -c`), and the package runners (`npx`, `pnpm exec`, `uv run`...). Without unwrapping,
+ * `rtk proxy rm -rf ~/x` had `proxy` as the command and slipped through. Same table as pr-gate.sh.
  */
 const RTK_EXEC = new Set(['proxy', 'err', 'test', 'summary']);
 const RUNNERS = {
@@ -85,9 +85,9 @@ const RUNNERS = {
 };
 
 const LEAN_SHELL = /^mcp__lean-ctx__(ctx_shell|shell)$/;
-/** shell do lean-ctx sem `cwd`: o dir real e o persistido pelo lean-ctx, invisivel aqui */
+/** lean-ctx shell without `cwd`: the real dir is the one persisted by lean-ctx, invisible here */
 let CWD_INCERTO = false;
-/** `env.HOME` da tool: o `~` do comando nao e o HOME deste processo */
+/** `env.HOME` of the tool: the `~` of the command is not the HOME of this process */
 let HOME_INCERTO = false;
 
 function decide(decision, reason) {
@@ -108,8 +108,8 @@ function pass() {
 }
 
 /**
- * Conteudo de `$( ... )` e de crases vira segmento proprio: `echo $(rm -rf ~/x)`
- * executa o rm igual, e olhar so o token 0 do segmento externo (`echo`) nao ve nada.
+ * Content of `$( ... )` and of backticks becomes its own segment: `echo $(rm -rf ~/x)`
+ * runs the rm all the same, and looking only at token 0 of the outer segment (`echo`) sees nothing.
  */
 function substituicoes(cmd) {
   const out = [];
@@ -135,14 +135,14 @@ function substituicoes(cmd) {
 }
 
 /**
- * Quebra a linha em segmentos executaveis (;, &&, ||, |, & solo, newline) +
- * substituicoes. O `&` solo entrou porque `echo oi & rm -rf ~/x` deixava o rm
- * fora da posicao 0 do unico segmento e o guard nao via nada.
+ * Splits the line into executable segments (;, &&, ||, |, lone &, newline) +
+ * substitutions. The lone `&` was added because `echo oi & rm -rf ~/x` left the rm
+ * outside position 0 of the single segment and the guard saw nothing.
  */
 /**
- * Corpo de heredoc com delimitador entre aspas (`<<'EOF'`) e texto literal, nao
- * comando: escrever um doc que CITA `rm -rf ~/x` nao pode disparar o guard.
- * Heredoc SEM aspas continua analisado — ali o shell expande de verdade.
+ * Heredoc body with a quoted delimiter (`<<'EOF'`) is literal text, not a
+ * command: writing a doc that QUOTES `rm -rf ~/x` must not trigger the guard.
+ * Heredoc WITHOUT quotes is still analyzed — there the shell really expands.
  */
 function semHeredocLiteral(cmd) {
   const res = [];
@@ -160,8 +160,8 @@ function semHeredocLiteral(cmd) {
 }
 
 function separaSegmentos(cmd) {
-  // split ciente de aspas: `python3 -c "import x; x.rmtree(...)"` tem `;` DENTRO
-  // da string, e cortar ali separava o `-c` do codigo destrutivo.
+  // quote-aware split: `python3 -c "import x; x.rmtree(...)"` has `;` INSIDE
+  // the string, and cutting there separated the `-c` from the destructive code.
   const out = [];
   let cur = '';
   let quote = null;
@@ -198,7 +198,7 @@ function segments(cmd, profundidade = 0) {
   const base = separaSegmentos(cmd);
   if (profundidade >= 3) return base;
   const subs = substituicoes(cmd).flatMap((s) => segments(s, profundidade + 1));
-  // `bash -c "rm -rf ~/x"`: o comando real e a string, nao o `bash`
+  // `bash -c "rm -rf ~/x"`: the real command is the string, not `bash`
   const wrapped = base.flatMap((seg) => {
     const t = tokenize(seg);
     const { i } = comandoReal(t);
@@ -210,7 +210,7 @@ function segments(cmd, profundidade = 0) {
   return [...base, ...subs, ...wrapped];
 }
 
-/** tokeniza respeitando aspas simples/duplas */
+/** tokenizes respecting single/double quotes */
 function tokenize(seg) {
   const out = [];
   let cur = '';
@@ -233,8 +233,8 @@ function tokenize(seg) {
     cur += ch;
   }
   if (cur) out.push(cur);
-  // subshell/grupo: `(rm -rf x)` e `{ rm -rf x; }` colavam o delimitador no nome
-  // do comando (`"(rm"`), e o guard nunca reconhecia o `rm`.
+  // subshell/group: `(rm -rf x)` and `{ rm -rf x; }` glued the delimiter to the command
+  // name (`"(rm"`), and the guard never recognized the `rm`.
   return desembrulha(
     out
       .map((t) => (/^[({[\]})]+$/.test(t) ? '' : t.replace(/^[({]+/, '').replace(/[)}]+$/, '')))
@@ -242,7 +242,7 @@ function tokenize(seg) {
   );
 }
 
-/** args de `rtk run` / `lean-ctx raw|-c` -> o programa que o shell roda (valor de -c ou posicionais juntados) */
+/** args of `rtk run` / `lean-ctx raw|-c` -> the program the shell runs (value of -c or joined positionals) */
 function comoShC(resto) {
   let partes = [];
   let n = 0;
@@ -252,7 +252,7 @@ function comoShC(resto) {
       n++;
       break;
     }
-    // depois do -c TUDO e comando, flag inclusive: `lean-ctx -c rm -rf ~/x` roda `rm -rf ~/x`
+    // after the -c EVERYTHING is command, flags included: `lean-ctx -c rm -rf ~/x` runs `rm -rf ~/x`
     if (a === '-c' || a === '--command') {
       partes = resto.slice(n + 1);
       n = resto.length;
@@ -267,11 +267,11 @@ function comoShC(resto) {
     n++;
   }
   if (n < resto.length) partes = resto.slice(n);
-  // tudo por espaco, como o lean-ctx: `lean-ctx -c rm -rf ~/x` roda `rm -rf ~/x` (lv7 T2 E1). Flag no
-  // COMECO e do wrapper: `lean-ctx -c --raw rm -rf ~/x` roda `rm -rf ~/x` (R1). Sem saber se o wrapper
-  // re-quota os args, as duas leituras vão, uma por linha: `-c bash -c "rm -rf ~/x"` junta cru como
-  // `bash -c rm -rf ~/x` e re-quotado como `bash -c 'rm -rf ~/x'`.
-  // só FLAG PURA sai: com `-\S*` o token ` -x;rm -rf ~/x` contava como flag e o rm sumia (rodada 4)
+  // everything by space, like lean-ctx: `lean-ctx -c rm -rf ~/x` runs `rm -rf ~/x` (lv7 T2 E1). A flag at
+  // the START belongs to the wrapper: `lean-ctx -c --raw rm -rf ~/x` runs `rm -rf ~/x` (R1). Without knowing
+  // whether the wrapper re-quotes the args, both readings go, one per line: `-c bash -c "rm -rf ~/x"` joined raw
+  // becomes `bash -c rm -rf ~/x` and re-quoted as `bash -c 'rm -rf ~/x'`.
+  // only a PURE FLAG leaves: with `-\S*` the token ` -x;rm -rf ~/x` counted as a flag and the rm vanished (round 4)
   const semFlagIni = (prog) => {
     const p = prog.replace(/^\s*(?:-[\w-]*(?:=[\w./-]*)?(?:\s+|$))+/, '');
     return p.trim() ? p : prog;
@@ -329,24 +329,24 @@ function isUnder(target, root) {
 }
 
 /**
- * Nome do comando sem as fugas classicas: `/bin/rm`, `\rm` (bypass de alias),
- * aspas (`"rm"`, tiradas pelo tokenizer) e caixa (`RM` — em APFS case-insensitive
- * `/bin/RM` e o mesmo binario que `/bin/rm`, verificado na maquina).
+ * Command name without the classic escapes: `/bin/rm`, `\rm` (alias bypass),
+ * quotes (`"rm"`, stripped by the tokenizer) and case (`RM` — on case-insensitive APFS
+ * `/bin/RM` is the same binary as `/bin/rm`, verified on the machine).
  */
 function nomeDoComando(token) {
   return basename((token ?? '').replace(/^\\/, '')).toLowerCase();
 }
 
 /**
- * Anda pelos prefixos ate o comando real. Devolve o indice dele e se veio por
- * `xargs` — nesse caso o alvo chega pelo stdin e nao ha o que verificar.
+ * Walks through the prefixes to the real command. Returns its index and whether it came via
+ * `xargs` — in that case the target arrives through stdin and there is nothing to check.
  */
 function comandoReal(tokens) {
   let i = 0;
   let viaXargs = false;
   const pulaAtribuicoes = () => {
-    // `FOO=bar rm -rf ~/x` — atribuicao inline e sintaxe padrao, nao truque,
-    // e sem isto o guard nem chegava a olhar o nome do comando.
+    // `FOO=bar rm -rf ~/x` — inline assignment is standard syntax, not a trick,
+    // and without this the guard did not even get to look at the command name.
     while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++;
   };
   pulaAtribuicoes();
@@ -367,8 +367,8 @@ function comandoReal(tokens) {
 }
 
 /**
- * Alvo de delecao dentro do escopo permitido? Devolve motivo de deny ou null.
- * `rotulo` entra na mensagem pro agente saber qual comando disparou.
+ * Is the deletion target inside the allowed scope? Returns a deny reason or null.
+ * `rotulo` goes into the message so the agent knows which command triggered it.
  */
 function verificaAlvos(operands, cwd, rotulo) {
   if (!operands.length) {
@@ -401,10 +401,10 @@ function verificaAlvos(operands, cwd, rotulo) {
       p = resolve(cwd || process.cwd(), p);
     }
 
-    // padrao com glob: valida o diretorio-pai literal.
-    // `cut <= 0` = glob na raiz (`/*`, `/tmp*`): sem esse guarda o slice devolvia
-    // string vazia, `resolve('')` virava o cwd e `rm -rf /*` passava quando o
-    // agente estava dentro de ~/dev. Raiz e sempre alvo proibido.
+    // glob pattern: validates the literal parent directory.
+    // `cut <= 0` = glob at the root (`/*`, `/tmp*`): without this guard the slice returned an
+    // empty string, `resolve('')` became the cwd and `rm -rf /*` slipped through when the
+    // agent was inside ~/dev. The root is always a forbidden target.
     const globAt = p.search(/[*?[]/);
     const cut = globAt === -1 ? -1 : p.lastIndexOf('/', globAt);
     const probe = globAt === -1 ? p : cut <= 0 ? '/' : p.slice(0, cut);
@@ -414,7 +414,7 @@ function verificaAlvos(operands, cwd, rotulo) {
         reason: `${rotulo} fora do escopo permitido (${raw}). Permitido apenas dentro de ~/dev e /tmp — reversivel, versionado ou descartavel.`,
       };
     }
-    // apagar a propria raiz permitida e desproporcional
+    // deleting the allowed root itself is disproportionate
     if (ALLOWED_RM_ROOTS.some((root) => resolve(probe) === resolve(root))) {
       return {
         decision: 'deny',
@@ -449,10 +449,10 @@ function checkRm(seg, cwd) {
 }
 
 /**
- * Delecao recursiva que nao se chama `rm`. Verificado na maquina: sem isto,
- * `find ~/Documents -delete`, `git clean -fdx ~/Documents`, `rsync -a --delete` e
- * `node -e "fs.rmSync(...,{recursive:true})"` passavam com o guard achando que
- * estava protegendo o disco.
+ * Recursive deletion that is not called `rm`. Verified on the machine: without this,
+ * `find ~/Documents -delete`, `git clean -fdx ~/Documents`, `rsync -a --delete` and
+ * `node -e "fs.rmSync(...,{recursive:true})"` slipped through with the guard believing it
+ * was protecting the disk.
  */
 function checkDelecaoAlternativa(seg, cwd) {
   const tokens = tokenize(seg);
@@ -468,7 +468,7 @@ function checkDelecaoAlternativa(seg, cwd) {
     } else if (!rest.some((t) => /^-delete$/.test(t))) {
       return null;
     }
-    // operandos do find antes do primeiro predicado = raizes da busca
+    // find operands before the first predicate = search roots
     const raizes = [];
     for (const t of rest) {
       if (t.startsWith('-')) break;
@@ -514,8 +514,8 @@ function checkEnvWrite(cmd) {
   const writesEnv =
     /(>>?|tee(\s+-a)?\s+)\s*['"]?[^\s'"|;&]*\.env(\.[A-Za-z0-9_-]+)?\b/.test(masked) ||
     /\bsed\s+(-[a-zA-Z]*i[a-zA-Z]*|--in-place)\b[^|;&]*\.env(\.[A-Za-z0-9_-]+)?\b/.test(masked) ||
-    // sem o `(\s|$)` no fim, `dd if=/dev/zero of=.env bs=1024` escapava so por ter
-    // flag depois do alvo.
+    // without the `(\s|$)` at the end, `dd if=/dev/zero of=.env bs=1024` escaped only because it had a
+    // flag after the target.
     /\b(cp|mv|install|truncate|dd)\b[^|;&]*[\s=]['"]?[^\s'"|;&]*\.env(\.[A-Za-z0-9_-]+)?(\s|$)/.test(masked) ||
     /\b(vercel env (add|rm|remove)|neonctl.*--env)\b/.test(masked);
   if (!writesEnv) return null;
@@ -526,7 +526,7 @@ function checkEnvWrite(cmd) {
   };
 }
 
-/** branch atual — `git symbolic-ref` porque em worktree o `.git` e arquivo, nao diretorio */
+/** current branch — `git symbolic-ref` because in a worktree `.git` is a file, not a directory */
 function branchAtual(cwd) {
   const r = spawnSync('git', ['-C', cwd || process.cwd(), 'symbolic-ref', '--short', 'HEAD'], {
     encoding: 'utf8',
@@ -543,12 +543,12 @@ function branchAtual(cwd) {
 }
 
 const BRANCH_INDETERMINADO = '\u0000indeterminado';
-/** branch atual, ou marcador quando o cwd real do comando e desconhecido */
+/** current branch, or marker when the real cwd of the command is unknown */
 function branchDoCwd(cwd) {
   return CWD_INCERTO ? BRANCH_INDETERMINADO : branchAtual(cwd);
 }
 
-/** alias do git aponta pra push? (`git config alias.p push` + `git p --force`) */
+/** does the git alias point to push? (`git config alias.p push` + `git p --force`) */
 function aliasEhPush(cwd, sub) {
   if (!/^[A-Za-z0-9_-]+$/.test(sub)) return false;
   const r = spawnSync('git', ['-C', cwd || process.cwd(), 'config', '--get', `alias.${sub}`], {
@@ -560,16 +560,16 @@ function aliasEhPush(cwd, sub) {
 }
 
 /**
- * Force push em main/master. Tokenizado por segmento (nao regex na linha toda)
- * porque `git -C /outro/repo push --force` e `git push origin +main` — refspec
- * com `+` E force, sem flag nenhuma — escapavam da deteccao por string.
+ * Force push on main/master. Tokenized per segment (not a regex on the whole line)
+ * because `git -C /outro/repo push --force` and `git push origin +main` — a refspec
+ * with `+` IS force, with no flag at all — escaped string detection.
  */
 function checkForcePushMain(seg, cwd) {
   const tokens = tokenize(seg);
   const { i } = comandoReal(tokens);
   if (nomeDoComando(tokens[i]) !== 'git') return null;
   let j = i + 1;
-  // opcoes globais do git antes do subcomando: -C <path>, -c k=v, --git-dir=...
+  // git global options before the subcommand: -C <path>, -c k=v, --git-dir=...
   while (j < tokens.length) {
     if (tokens[j] === '-C' || tokens[j] === '-c') {
       j += 2;
@@ -585,15 +585,15 @@ function checkForcePushMain(seg, cwd) {
   if (!sub) return null;
 
   const rest = tokens.slice(j + 1);
-  // So as flags curtas booleanas do push formam cluster (`-fu`): `-o<valor>` colado
-  // (`-ofoo`) contem `f` e era lido como force — deny com motivo errado aqui, e o
-  // pr-gate (que delegava force pra ca) pulava o branch guard. Mesma classe la.
+  // Only the short boolean push flags form a cluster (`-fu`): `-o<valor>` glued
+  // (`-ofoo`) contains `f` and was read as force — deny with the wrong reason here, and the
+  // pr-gate (which delegated force to here) skipped the branch guard. Same class there.
   const flagForce = rest.some(
     (t) => /^--force(-with-lease)?(=.*)?$/.test(t) || /^-[vqnfdu46]*f[vqnfdu46]*$/.test(t),
   );
-  // flag que consome o token seguinte (`-o ci.skip`, `--push-option x`, `--receive-pack p`):
-  // o valor caia na vaga do remote e `git push -o ci.skip --force origin` parado em master
-  // passava (2026-09-22). Mesma lista em pr-gate.sh (COM_VALOR).
+  // flag that consumes the next token (`-o ci.skip`, `--push-option x`, `--receive-pack p`):
+  // the value fell into the remote slot and `git push -o ci.skip --force origin` standing on master
+  // slipped through (2026-09-22). Same list in pr-gate.sh (COM_VALOR).
   const COM_VALOR = new Set(['-o', '--push-option', '--receive-pack', '--exec', '--repo']);
   const operandos = [];
   for (let k = 0; k < rest.length; k++) {
@@ -606,20 +606,20 @@ function checkForcePushMain(seg, cwd) {
   const refspecs = operandos.slice(1); // [0] = remote
   const refspecForce = refspecs.some((r) => r.startsWith('+'));
   if (!flagForce && !refspecForce) return null;
-  // so resolve alias quando ja ha marca de force — evita spawn em todo `git status`
-  // `send-pack` empurra sem a palavra push (2026-09-22): mesma gramatica de destino + refs
+  // only resolves the alias when there is already a force mark — avoids a spawn on every `git status`
+  // `send-pack` pushes without the word push (2026-09-22): same destination grammar + refs
   if (sub !== 'push' && sub !== 'send-pack' && !aliasEhPush(cwd, sub)) return null;
 
-  // TODOS os refspecs, nao so o primeiro: `git push --force origin feature master`
-  // forca as duas, e olhar so [0] deixava o master passar.
+  // ALL the refspecs, not only the first: `git push --force origin feature master`
+  // forces both, and looking only at [0] let master through.
   const alvos = refspecs
     .filter((r) => flagForce || r.startsWith('+'))
     .map((r) => {
       const semMais = r.replace(/^\+/, '');
       const dst = semMais.includes(':') ? semMais.split(':').pop() : semMais;
-      // `refs/heads/master` == `master`; `HEAD`/`@` e o branch atual. Sem isto,
-      // `git push --force origin HEAD:refs/heads/master` passava pelos DOIS hooks
-      // (2026-09-22): o pr-gate delegava force pra ca, e ca nao normalizava.
+      // `refs/heads/master` == `master`; `HEAD`/`@` is the current branch. Without this,
+      // `git push --force origin HEAD:refs/heads/master` slipped through BOTH hooks
+      // (2026-09-22): pr-gate delegated force to here, and here it was not normalized.
       const nome = dst.replace(/^refs\/heads\//, '');
       return nome === 'HEAD' || nome === '@' ? branchDoCwd(cwd) : nome;
     });
@@ -632,7 +632,7 @@ function checkForcePushMain(seg, cwd) {
     };
   }
 
-  // `git push --force origin ?aster` com um arquivo `master` no dir: o shell expande o glob (lv7 T2 item 3)
+  // `git push --force origin ?aster` with a file `master` in the dir: the shell expands the glob (lv7 T2 item 3)
   const glob = alvos.find((b) => /[*?[{]/.test(b));
   if (glob) {
     return {
@@ -662,9 +662,9 @@ function main() {
 
   let tool = input.tool_name ?? '';
   let ti = input.tool_input;
-  // `ctx_call` e o invocador generico do lean-ctx: `{name: "ctx_shell", arguments: {command}}` e o
-  // mesmo shell por outra porta (lv7 T1 H1). O servidor tambem aceita os argumentos achatados
-  // (`{name, command}`, re-review N1). Script em `code` (ctx_execute) o pr-gate nega.
+  // `ctx_call` is the generic invoker of lean-ctx: `{name: "ctx_shell", arguments: {command}}` is the
+  // same shell through another door (lv7 T1 H1). The server also accepts the flattened arguments
+  // (`{name, command}`, re-review N1). A script in `code` (ctx_execute) is denied by pr-gate.
   if (tool === 'mcp__lean-ctx__ctx_call' && ti && typeof ti === 'object') {
     const { name, arguments: aninhados, ...achatados } = ti;
     const args = aninhados && typeof aninhados === 'object' ? aninhados : achatados;

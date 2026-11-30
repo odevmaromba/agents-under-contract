@@ -1,78 +1,78 @@
 #!/usr/bin/env node
 /**
- * Gate local de lint + typecheck, em dois eventos (audit 2026-10-05 HS-06/CB-09):
+ * Local lint + typecheck gate, on two events (audit 2026-10-05 HS-06/CB-09):
  *
- *  - PostToolUse (Edit|Write|MultiEdit), sem flag: ESLint SO no arquivo editado. Arquivo .ts/.tsx de
- *    projeto com typecheck entra numa fila por sessao — o tsc nao roda aqui.
- *  - Stop (`lint-typecheck.mjs --stop`): uma vez por turno, consome a fila e roda `tsc --noEmit
- *    --incremental` uma vez por projeto, com diagnostico filtrado pros arquivos editados no turno.
+ *  - PostToolUse (Edit|Write|MultiEdit), no flag: ESLint ONLY on the edited file. A .ts/.tsx file from a
+ *    project with typecheck goes into a per-session queue — tsc does not run here.
+ *  - Stop (`lint-typecheck.mjs --stop`): once per turn, consumes the queue and runs `tsc --noEmit
+ *    --incremental` once per project, with the diagnostics filtered to the files edited in the turn.
  *
- * Por que: o tsc no PostToolUse estourava o budget de ~5-10s na maioria das edicoes (~8s por Edit, 73%
- * sem diagnostico nenhum) e, morto pelo timeout, nem gravava o tsbuildinfo — o cache incremental nunca
- * esquentava. No Stop ele tem budget pra terminar e o cache passa a valer.
+ * Why: tsc in PostToolUse blew the ~5-10s budget on most edits (~8s per Edit, 73% with no diagnostic at
+ * all) and, killed by the timeout, did not even write the tsbuildinfo — the incremental cache never
+ * warmed up. On Stop it has the budget to finish and the cache starts to count.
  *
- * Contrato (docs oficiais):
+ * Contract (official docs):
  *  - stdin: JSON { session_id, tool_name, tool_input, cwd, stop_hook_active, ... }
- *  - PostToolUse: exit 0 silencioso = nada a corrigir; exit 2 + stderr = feedback pro agente
- *  - Stop: exit 0 silencioso = pode encerrar; JSON { decision: "block", reason } = o agente corrige
- *    antes de encerrar. Com `stop_hook_active` (ja esta continuando por causa de um Stop hook) nao
- *    bloqueia de novo: avisa o usuario via `systemMessage` — sem loop infinito.
+ *  - PostToolUse: silent exit 0 = nothing to fix; exit 2 + stderr = feedback to the agent
+ *  - Stop: silent exit 0 = may finish; JSON { decision: "block", reason } = the agent fixes before
+ *    finishing. With `stop_hook_active` (already continuing because of a Stop hook) it does not block
+ *    again: warns the user via `systemMessage` — no infinite loop.
  *
- * Regras de custo (anti-ruido, anti-lentidao):
- *  - so roda em projeto Node com os scripts declarados no package.json + node_modules presente
- *  - eslint via --format=json (o ESLint 9 tirou unix/compact do core; json segue no core do 8 ao 10).
- *    eslint que sai != 0 sem diagnostico parseavel vira nota visivel, nunca silencio
- *  - estouro do lint e silencioso: "pulado" sem erro nenhum era ruido em quase toda edicao (CB-09)
- *  - erro de tipo so em arquivo NAO editado no turno (pre-existente) e silencioso
- *  - tsc que nao checou os arquivos do turno avisa no Stop (systemMessage, nao bloqueia), nunca fica
- *    em silencio: exit != 0 sem nenhum `error TSnnnn` (crash, modulo faltando, OOM, saida vazia) ou
- *    com erro que faz o tsc pular o semantico: global/de config (sem local ou no tsconfig: TS2688,
- *    TS18003, TS5102) ou de sintaxe em arquivo fora do turno (TS1185 de merge mal resolvido). Sem
- *    diagnostico nenhum, a causa e o exit code, o sinal ou o errno
- *  - tsconfig "solution" (`"files": []` + `references`, template do Vite): `tsc -p` nele sai 0 sem checar
- *    nada, entao cada arquivo vai pro primeiro projeto que o inclui entre os que o `tsc -b` alcanca
- *    (refs transitivas, solution aninhada inclusive; `tsc --showConfig`)
- *  - TS6305 (import de projeto referenciado sem build) no arquivo do turno avisa, nao bloqueia: nao se
- *    conserta com Edit, e com `tsc -b`
- *  - tsbuildinfo, fila e lock em <tmpdir>/auc-hooks-<uid> (0700, nao suja o repo); lock por
- *    projeto. Dir inutilizavel (de outro usuario, symlink) desliga so fila/lock/tsc: o lint roda sem lock
- *    e o .ts que nao entrou na fila vira nota no PostToolUse — o Stop nao ve a edicao, so ele sabe dela
+ * Cost rules (anti-noise, anti-slowness):
+ *  - only runs in a Node project with the scripts declared in package.json + node_modules present
+ *  - eslint via --format=json (ESLint 9 removed unix/compact from the core; json stays in the core from 8 to 10).
+ *    eslint that exits != 0 with no parseable diagnostic becomes a visible note, never silence
+ *  - lint timeout is silent: "skipped" with no error at all was noise on almost every edit (CB-09)
+ *  - type error only in a file NOT edited in the turn (pre-existing) is silent
+ *  - tsc that did not check the files of the turn warns on Stop (systemMessage, does not block), never stays
+ *    silent: exit != 0 with no `error TSnnnn` at all (crash, missing module, OOM, empty output) or
+ *    with an error that makes tsc skip the semantic pass: global/config (no location or in the tsconfig: TS2688,
+ *    TS18003, TS5102) or syntax in a file outside the turn (TS1185 from a badly resolved merge). With no
+ *    diagnostic at all, the cause is the exit code, the signal or the errno
+ *  - "solution" tsconfig (`"files": []` + `references`, Vite template): `tsc -p` on it exits 0 without checking
+ *    anything, so each file goes to the first project that includes it among those that `tsc -b` reaches
+ *    (transitive refs, nested solution included; `tsc --showConfig`)
+ *  - TS6305 (import of a referenced project without a build) in a file of the turn warns, does not block: it
+ *    is not fixed with Edit, but with `tsc -b`
+ *  - tsbuildinfo, queue and lock in <tmpdir>/auc-hooks-<uid> (0700, does not dirty the repo); lock per
+ *    project. Unusable dir (from another user, symlink) turns off only queue/lock/tsc: lint runs without a lock
+ *    and the .ts that missed the queue becomes a PostToolUse note — Stop never sees the edit, only it knows
  *
- * Nada da fila se perde (lv7 T1 2026-10-05): projeto que o Stop nao conseguiu checar (lock de outra
- * sessao, budget gasto em outro projeto, tsc frio acima do budget) volta pra fila e e checado no
- * proximo Stop. Stop morto no meio (Esc, kill) deixa a fila tomada pra tras e o proximo Stop da sessao
- * a adota. tsc frio acima do budget nao recomeca do zero a cada turno: sai um tsc em background
- * sem timeout que termina e grava o tsbuildinfo, e o usuario e avisado uma vez. Projeto que so roda
- * sem --incremental (TS5xxx que cita a flag) nao tem cache pra aquecer: acima do budget ele sai do Stop
- * por 30 min, com um aviso, em vez de estourar o budget todo turno.
+ * Nothing in the queue is lost (lv7 T1 2026-10-05): a project that Stop could not check (lock from another
+ * session, budget spent on another project, cold tsc above the budget) goes back to the queue and is checked on the
+ * next Stop. A Stop killed midway (Esc, kill) leaves the taken queue behind and the next Stop of the session
+ * adopts it. A cold tsc above the budget does not start from zero every turn: a tsc goes out in the background
+ * with no timeout that finishes and writes the tsbuildinfo, and the user is warned once. A project that only runs
+ * without --incremental (TS5xxx that cites the flag) has no cache to warm: above the budget it is left out of Stop
+ * for 30 min, with a warning, instead of blowing the budget every turn.
  *
- * Ordem de deploy: o bloco Stop (`--stop`, timeout 90) tem que estar no settings.json ANTES deste
- * arquivo chegar no checkout (o ~/.claude/hooks e symlink). Sem ele a fila enche e o tsc nao roda.
- * A versao anterior do hook recebe o Stop sem tool_name e sai 0, entao ligar antes e seguro.
+ * Deploy order: the Stop block (`--stop`, timeout 90) has to be in settings.json BEFORE this
+ * file reaches the checkout (~/.claude/hooks is a symlink). Without it the queue fills up and tsc does not run.
+ * The previous version of the hook receives Stop without tool_name and exits 0, so turning it on first is safe.
  *
- * Sandbox (lv7 T2): hook roda FORA do sandbox do Bash, e node_modules/.bin/eslint,
- * node_modules/.bin/tsc e eslint.config.* sao codigo que o agente escreve. Sem isso, um shim plantado
- * leria .env/~/.ssh/Keychain com o acesso total do hook e devolveria o segredo como "diagnostico"
- * (stderr do lint e reason do Stop chegam ao agente). Entao todo eslint/tsc roda em `sandbox-exec`:
- *  - perfil deny-default (base do @anthropic-ai/sandbox-runtime 0.0.78, o mesmo motor do sandbox do
- *    Bash do CC), sem rede nenhuma e sem os servicos mach do Keychain (mais estrito que o srt);
- *  - leitura negada nos Read(...) de permissions.deny + sandbox.filesystem.denyRead de todas as fontes
- *    que o CC mescla (usuario, local, managed; do projeto — package.json mais proximo e CLAUDE_PROJECT_DIR —
- *    so deny), allowRead reabrindo por cima (mesma precedencia do CC) e um piso fixo (DENY_PISO) por
- *    ultimo, que nenhum allowRead reabre;
- *  - escrita so dentro de <cache>/sbx-<hash da raiz> (TMPDIR deles + tsbuildinfo), nunca o proprio dir:
- *    o shim nao planta .git/hooks, .claude/settings*.json nem rc de shell pra rodar depois fora do
- *    sandbox, nem troca o sbx por symlink;
- *  - env so com ENV_PASSA: GH_TOKEN e afins do processo do CC nao descem pro filho;
- *  - timeout mata com SIGKILL o grupo inteiro; o warm tem vigia com teto de parede (WARM_MAX_MS).
- * Falha sem diagnostico (sinal, config, deny) vira aviso "nao rodou" — nunca silencio. Sem sandbox-exec
- * (nao-macOS) o hook nao roda nada e avisa 1x por sessao no Stop: gate sem sandbox nao existe.
- * Limites conhecidos (os mesmos do sandbox do Bash): deny e por caminho, entao hardlink pra segredo
- * criado FORA do sandbox fura (dentro dele `ln` de arquivo negado e negado); e processo que sai do
- * grupo (setsid) sobrevive ao kill, mas segue preso no mesmo perfil — sem rede, leitura sob deny,
- * escrita so no sbx —, nada alem do que o Bash sandboxed do agente ja sobe em background.
+ * Sandbox (lv7 T2): the hook runs OUTSIDE the Bash sandbox, and node_modules/.bin/eslint,
+ * node_modules/.bin/tsc and eslint.config.* are code that the agent writes. Without this, a planted shim
+ * would read .env/~/.ssh/Keychain with the full access of the hook and return the secret as "diagnostic"
+ * (lint stderr and the Stop reason reach the agent). So every eslint/tsc runs in `sandbox-exec`:
+ *  - deny-default profile (base of @anthropic-ai/sandbox-runtime 0.0.78, the same engine as the CC Bash
+ *    sandbox), with no network at all and without the Keychain mach services (stricter than srt);
+ *  - read denied on the Read(...) of permissions.deny + sandbox.filesystem.denyRead of all the sources
+ *    that CC merges (user, local, managed; from the project — nearest package.json and CLAUDE_PROJECT_DIR —
+ *    deny only), allowRead reopening on top (same precedence as CC) and a fixed floor (DENY_PISO) last,
+ *    which no allowRead reopens;
+ *  - write only inside <cache>/sbx-<hash of the root> (their TMPDIR + tsbuildinfo), never the dir itself:
+ *    the shim does not plant .git/hooks, .claude/settings*.json or a shell rc to run later outside the
+ *    sandbox, nor swap the sbx for a symlink;
+ *  - env only with ENV_PASSA: GH_TOKEN and the like from the CC process do not go down to the child;
+ *  - timeout kills the whole group with SIGKILL; the warm has a watchdog with a wall ceiling (WARM_MAX_MS).
+ * A failure with no diagnostic (signal, config, deny) becomes a "nao rodou" warning — never silence. Without sandbox-exec
+ * (non-macOS) the hook runs nothing and warns 1x per session on Stop: a gate without a sandbox does not exist.
+ * Known limits (the same as the Bash sandbox): deny is by path, so a hardlink to a secret
+ * created OUTSIDE the sandbox is a hole (inside it `ln` of a denied file is denied); and a process that leaves the
+ * group (setsid) survives the kill, but stays stuck in the same profile — no network, read under deny,
+ * write only in the sbx —, nothing beyond what the sandboxed Bash of the agent already puts in the background.
  *
- * Pausar: export AUC_HOOKS_OFF=1  (ou remover os blocos PostToolUse/Stop do settings.json)
+ * Pause: export AUC_HOOKS_OFF=1  (or remove the PostToolUse/Stop blocks from settings.json)
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -99,23 +99,23 @@ import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 
 const LINT_BUDGET_MS = 5_000;
-// override so pra teste (a suite nao espera 60s pra exercitar o estouro)
+// override only for tests (the suite does not wait 60s to exercise the timeout)
 const STOP_BUDGET_MS = Number(process.env.AUC_TSC_BUDGET_MS) || 60_000;
 const LOCK_WAIT_MS = 10_000;
-const SHOWCONFIG_MS = 5_000; // `tsc --showConfig` de uma ref de solution: nao checa tipo, ~0,3s no sandbox
-const LOCK_MAX_MS = 30 * 60 * 1000; // dono vivo ha mais que isso: pid reciclado ou tsc travado
-const LOCK_VAZIO_MS = 2_000; // lock vazio = criado (wx) e o pid ainda nao foi escrito
+const SHOWCONFIG_MS = 5_000; // `tsc --showConfig` of a solution ref: does not check types, ~0,3s in the sandbox
+const LOCK_MAX_MS = 30 * 60 * 1000; // owner alive for longer than this: recycled pid or hung tsc
+const LOCK_VAZIO_MS = 2_000; // empty lock = created (wx) and the pid was not written yet
 const LENTO_MS = 30 * 60 * 1000;
 const FILA_STALE_MS = 24 * 60 * 60 * 1000;
-// eslint --format=json traz o source do arquivo com problema: o default de 1MB do spawnSync
-// estoura (ENOBUFS) em arquivo grande e o lint some como "pulado"
+// eslint --format=json brings the source of the file with a problem: the default 1MB of spawnSync
+// blows (ENOBUFS) on a large file and the lint vanishes as "skipped"
 const MAX_BUFFER = 64 * 1024 * 1024;
 const CODE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 const TS_EXT = /\.(ts|tsx)$/;
 const SKIP_DIR = /(^|[\\/])(node_modules|\.next|\.turbo|dist|build|coverage|out|\.git)([\\/]|$)/;
 
 const t0 = Date.now();
-// uid no nome: em /tmp compartilhado (Linux) o dir de outro usuario nao derruba o deste
+// uid in the name: in a shared /tmp (Linux) the dir of another user does not take down this one
 const cacheDir = join(tmpdir(), `auc-hooks-${process.getuid?.() ?? 'u'}`);
 
 function readInput() {
@@ -134,7 +134,7 @@ function targetFile(input) {
 function findProjectRoot(startDir) {
   const stop = resolve(homedir());
   let dir = resolve(startDir);
-  // `stop + sep`: sem o separador, /Users/foo casava /Users/foobar (e a fila valida raiz por aqui)
+  // `stop + sep`: without the separator, /Users/foo matched /Users/foobar (and the queue validates root here)
   while (dir.startsWith(stop + sep)) {
     if (existsSync(join(dir, 'package.json'))) return dir;
     const parent = dirname(dir);
@@ -157,12 +157,12 @@ function readScripts(root) {
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 const MANAGED_SETTINGS = '/Library/Application Support/ClaudeCode/managed-settings.json';
 const ENV_PASSA = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'TZ'];
-// teto de parede do tsc de warm (sobrevive ao hook, sem timeout de spawnSync); env so pode encurtar (teste)
+// wall ceiling of the warm tsc (outlives the hook, no spawnSync timeout); env can only shorten it (test)
 const WARM_MAX_PADRAO_MS = 10 * 60 * 1000;
 const WARM_MAX_MS = Math.min(Number(process.env.AUC_WARM_MAX_MS) || WARM_MAX_PADRAO_MS, WARM_MAX_PADRAO_MS);
 
-// Piso (sintaxe de regra Read(...) do CC): vale com settings ilegivel, e vai DEPOIS do allowRead no
-// perfil — nenhum re-allow reabre. Segredo que mora em arquivo conhecido desta maquina (lv7 T2).
+// Floor (CC Read(...) rule syntax): holds with unreadable settings, and goes AFTER allowRead in the
+// profile — no re-allow reopens it. Secret that lives in a known file of this machine (lv7 T2).
 const DENY_PISO = [
   '//**/.env*',
   '//**/*.env',
@@ -176,8 +176,8 @@ const DENY_PISO = [
   '**/id_ecdsa*',
   '**/id_dsa*',
   '**/.credentials*',
-  '**/.git/config', // token na URL do remote
-  '**/.npmrc', // _authToken de registry privado (projeto e ~)
+  '**/.git/config', // token in the remote URL
+  '**/.npmrc', // _authToken of a private registry (project and ~)
   '**/.yarnrc.yml',
   '**/.pypirc',
   '~/.ssh/**',
@@ -193,7 +193,7 @@ const DENY_PISO = [
   '~/.netrc',
   '~/.pgpass',
   '~/.git-credentials',
-  '~/.claude.json', // env de MCP server
+  '~/.claude.json', // MCP server env
   '~/.codex/auth.json',
   '~/.cargo/credentials*',
   '~/.config/op/**',
@@ -207,17 +207,17 @@ const DENY_PISO = [
   '~/Library/Application Support/Bitwarden CLI/**',
 ];
 
-// Base deny-default derivada do generateSandboxProfile de @anthropic-ai/sandbox-runtime 0.0.78
+// Deny-default base derived from generateSandboxProfile of @anthropic-ai/sandbox-runtime 0.0.78
 // (Copyright Anthropic PBC, Apache License 2.0 — https://www.apache.org/licenses/LICENSE-2.0).
-// Diferencas propositais, todas mais estritas:
-//  - sem com.apple.SecurityServer / com.apple.securityd.xpc: Keychain via IPC (o deny de
-//    ~/Library/Keychains so barra o arquivo) — `security find-generic-password` nao chega no securityd;
-//  - `(deny process-info*)` como ULTIMA regra do perfil (ver perfil()): so com o allow do srt, sysctl
-//    KERN_PROCARGS2 le o env de outro processo do usuario — o do hook e o do CC (GH_TOKEN etc.). O deny
-//    no fim fecha isso e mantem o processo vivo; deny SEM o allow antes mata node/python com SIGTRAP.
-//    Medido no macOS 26 com node, eslint e tsc reais;
-//  - sem servicos de UI (audio, fontes, launchservices).
-// Sem regra de rede: deny default = nem TCP, nem DNS, nem unix socket.
+// Deliberate differences, all stricter:
+//  - without com.apple.SecurityServer / com.apple.securityd.xpc: Keychain via IPC (the deny of
+//    ~/Library/Keychains only blocks the file) — `security find-generic-password` does not reach securityd;
+//  - `(deny process-info*)` as the LAST rule of the profile (see perfil()): with only the srt allow, sysctl
+//    KERN_PROCARGS2 reads the env of another process of the user — the hook one and the CC one (GH_TOKEN etc.). The deny
+//    at the end closes this and keeps the process alive; deny WITHOUT the allow before it kills node/python with SIGTRAP.
+//    Measured on macOS 26 with real node, eslint and tsc;
+//  - without UI services (audio, fonts, launchservices).
+// No network rule: deny default = no TCP, no DNS, no unix socket.
 const PERFIL_BASE = `(version 1)
 (deny default)
 (allow process-exec)
@@ -262,7 +262,7 @@ const PERFIL_BASE = `(version 1)
 (allow file-ioctl (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom")
   (literal "/dev/dtracehelper") (literal "/dev/tty"))`;
 
-/** Seatbelt compara o caminho REAL: /tmp e /var sao firmlinks pra /private/... */
+/** Seatbelt compares the REAL path: /tmp and /var are firmlinks to /private/... */
 function canonico(p) {
   try {
     return realpathSync.native(p);
@@ -271,7 +271,7 @@ function canonico(p) {
   }
 }
 
-/** glob -> regex SBPL. `(/.*)?$` no fim: padrao que casa um dir cobre o conteudo (gitignore, como no CC) */
+/** glob -> SBPL regex. `(/.*)?$` at the end: a pattern that matches a dir covers the content (gitignore, as in CC) */
 function globParaRegex(glob) {
   let re = '';
   for (let i = 0; i < glob.length; i++) {
@@ -288,10 +288,10 @@ function globParaRegex(glob) {
 }
 
 /**
- * Prefixo -> caminho(s) absoluto(s). Regra Read(...) de permissions: `//` absoluto, `/` relativo ao
- * settings (deny cobre tambem a raiz do projeto: a doc do CC ja disse as duas coisas). sandbox.filesystem:
- * `/` absoluto. `~/` vale pro $HOME e pro home real da conta (HOME trocado nao abre o piso). Sem prefixo
- * e relativo ao projeto no CC: deny vira "em qualquer lugar" (mais estrito); allow fica no dir do settings.
+ * Prefix -> absolute path(s). Read(...) rule of permissions: `//` absolute, `/` relative to the
+ * settings (deny also covers the project root: the CC doc has said both things). sandbox.filesystem:
+ * `/` absolute. `~/` holds for $HOME and for the real home of the account (a changed HOME does not open
+ * the floor). No prefix is relative to the project in CC: deny becomes "anywhere" (stricter); allow stays in the settings dir.
  */
 function absolutos(glob, { configDir, raizes, casas, permissao = false, deny = false }) {
   if (glob.startsWith('//')) return [glob.slice(1)];
@@ -305,18 +305,18 @@ function absolutos(glob, { configDir, raizes, casas, permissao = false, deny = f
 }
 
 function filtroSbpl(abs) {
-  const limpo = abs.replace(/(.)\/+$/, '$1'); // `secrets/` = o dir
+  const limpo = abs.replace(/(.)\/+$/, '$1'); // `secrets/` = the dir
   const dirInteiro = /^([^*?]+)\/\*\*$/.exec(limpo);
   if (dirInteiro) return `(subpath ${JSON.stringify(canonico(dirInteiro[1]))})`;
   if (!/[*?]/.test(limpo)) return `(subpath ${JSON.stringify(canonico(limpo))})`;
-  // prefixo literal ate o 1o curinga tambem vira caminho real: //tmp/x/*.txt casa /private/tmp/x/a.txt
+  // literal prefix up to the 1st wildcard also becomes a real path: //tmp/x/*.txt matches /private/tmp/x/a.txt
   const corte = limpo.lastIndexOf('/', limpo.search(/[*?]/));
   const real = corte > 0 ? canonico(limpo.slice(0, corte)) + limpo.slice(corte) : limpo;
   return `(regex ${JSON.stringify(globParaRegex(real))})`;
 }
 
-/** .claude/ e tsconfig do projeto sao gravaveis pelo agente: FIFO ali travaria o hook no open/read ate o
- *  timeout do CC (lv7 T2). O_NONBLOCK no open + so arquivo regular de ate 1MB; o resto vale '' */
+/** .claude/ and the project tsconfig are writable by the agent: a FIFO there would hang the hook on open/read until the
+ *  CC timeout (lv7 T2). O_NONBLOCK on open + only a regular file of up to 1MB; the rest counts as '' */
 function lerTexto(p) {
   let fd;
   try {
@@ -331,7 +331,7 @@ function lerTexto(p) {
   }
 }
 
-/** settings ilegivel vale {} (o piso continua) */
+/** unreadable settings count as {} (the floor remains) */
 function lerJson(p) {
   try {
     return JSON.parse(lerTexto(p)) ?? {};
@@ -341,9 +341,9 @@ function lerJson(p) {
 }
 
 /**
- * Read denies das mesmas fontes que o CC mescla pro sandbox do Bash: usuario (settings + local), managed
- * e projeto. Projeto e gravavel pelo agente: dele so entra deny (deny so restringe). allowRead so das
- * fontes confiaveis. Piso a parte, pra ir por ultimo.
+ * Read denies from the same sources that CC merges for the Bash sandbox: user (settings + local), managed
+ * and project. Project is writable by the agent: only deny comes from it (deny only restricts). allowRead only from
+ * trusted sources. Floor separate, so it goes last.
  */
 function regrasDeLeitura(root) {
   const dirEnv = process.env.CLAUDE_CONFIG_DIR;
@@ -352,7 +352,7 @@ function regrasDeLeitura(root) {
   try {
     casaReal = userInfo().homedir;
   } catch {}
-  // projeto = o do package.json mais proximo e o aberto no CC (monorepo: o .claude/ fica na raiz do repo)
+  // project = the one of the nearest package.json and the one opened in CC (monorepo: .claude/ lives at the repo root)
   const dirProjeto = process.env.CLAUDE_PROJECT_DIR;
   const raizes = [...new Set([root, dirProjeto && isAbsolute(dirProjeto) ? dirProjeto : null].filter(Boolean))];
   const ctx = { configDir, raizes, casas: [...new Set([homedir(), casaReal].filter(Boolean))] };
@@ -372,7 +372,7 @@ function regrasDeLeitura(root) {
   return { deny, allow, piso };
 }
 
-/** perfil completo: base + leitura (allow geral, deny, re-allow, piso) + escrita so no sbx */
+/** full profile: base + read (general allow, deny, re-allow, floor) + write only in the sbx */
 function perfil(sbx, root) {
   const { deny, allow, piso } = regrasDeLeitura(root);
   const leitura = (acao, globs) => (globs.length ? [`(${acao} file-read* ${[...new Set(globs.map(filtroSbpl))].join(' ')})`] : []);
@@ -380,18 +380,18 @@ function perfil(sbx, root) {
     PERFIL_BASE,
     '(allow file-read*)',
     ...leitura('deny', deny),
-    ...leitura('allow', allow), // allowRead reabre o deny do settings (mesma precedencia do CC)...
-    ...leitura('deny', piso), // ...mas nunca o piso: vem depois (last match wins)
-    // stat de diretorio (nao readdir) pro realpath atravessar regiao negada, como no srt
+    ...leitura('allow', allow), // allowRead reopens the deny of the settings (same precedence as CC)...
+    ...leitura('deny', piso), // ...but never the floor: it comes after (last match wins)
+    // stat of a directory (not readdir) so realpath crosses a denied region, as in srt
     '(allow file-read-metadata (vnode-type DIRECTORY))',
     `(allow file-write* (literal "/dev/null")${sbx ? ` (subpath ${JSON.stringify(sbx)})` : ''})`,
-    // o proprio sbx nao: apagado e recriado como symlink, viraria escrita fora dele (ver sbxDe)
+    // the sbx itself does not: deleted and recreated as a symlink, it would become a write outside it (see sbxDe)
     ...(sbx ? [`(deny file-write* (literal ${JSON.stringify(sbx)}))`] : []),
-    '(deny process-info*)', // ultima de proposito: ver PERFIL_BASE
+    '(deny process-info*)', // last on purpose: see PERFIL_BASE
   ].join('\n');
 }
 
-/** comando + env do filho: eslint/tsc do projeto nunca rodam com o acesso nem com o env do hook */
+/** command + env of the child: the eslint/tsc of the project never run with the access or the env of the hook */
 function emSandbox(bin, args, sbx, root) {
   const env = {};
   for (const k of ENV_PASSA) if (process.env[k]) env[k] = process.env[k];
@@ -399,10 +399,10 @@ function emSandbox(bin, args, sbx, root) {
   return { cmd: SANDBOX_EXEC, argv: ['-p', perfil(sbx, root), bin, ...args], env };
 }
 
-// Unico lugar gravavel do filho: <cache>/sbx-<hash da raiz>, como caminho real (o perfil compara real).
-// O perfil leva o caminho ESPERADO, nunca o realpath do sbx: trocado por symlink entre o lstat e o
-// realpath (lv7 T2), o perfil daria escrita no alvo. Seatbelt resolve o symlink na hora da escrita,
-// entao um symlink posto depois do check so leva a EPERM.
+// Only writable place of the child: <cache>/sbx-<hash of the root>, as a real path (profile compares real).
+// The profile carries the EXPECTED path, never the realpath of the sbx: swapped for a symlink between the lstat and
+// the realpath (lv7 T2), the profile would grant write on the target. Seatbelt resolves the symlink at write time,
+// so a symlink placed after the check only leads to EPERM.
 function sbxDe(root) {
   const nome = `sbx-${hashDe(root)}`;
   const dir = join(cacheDir, nome);
@@ -422,7 +422,7 @@ function sbxDe(root) {
 }
 
 function mataGrupo(pid) {
-  if (!(pid > 1)) return; // kill(-0) mataria o grupo do proprio hook
+  if (!(pid > 1)) return; // kill(-0) would kill the group of the hook itself
   try {
     process.kill(-pid, 'SIGKILL');
   } catch {}
@@ -430,8 +430,8 @@ function mataGrupo(pid) {
 
 function run(bin, args, cwd, timeout, sbx) {
   const { cmd, argv, env } = emSandbox(bin, args, sbx, cwd);
-  // SIGKILL: shim que ignora SIGTERM prendia o hook ate o timeout do CC (lv7 T2). Grupo proprio
-  // (detached) pra matar no fim os netos que ficaram (`sleep &`): o timeout so atinge o filho direto.
+  // SIGKILL: a shim that ignores SIGTERM held the hook until the CC timeout (lv7 T2). Own group
+  // (detached) to kill at the end the grandchildren left behind (`sleep &`): the timeout only reaches the direct child.
   const r = spawnSync(cmd, argv, {
     cwd,
     env,
@@ -444,21 +444,21 @@ function run(bin, args, cwd, timeout, sbx) {
   });
   mataGrupo(r.pid);
   if (r.error?.code === 'ETIMEDOUT') return { ok: false, timedOut: true, out: '' };
-  if (r.status === 0 && !r.error) return { ok: true, out: r.stdout ?? '' }; // --showConfig le o stdout
-  // ENOBUFS (saida > MAX_BUFFER) tambem chega com o killSignal, mas nao e timeout: o que veio e diagnostico
+  if (r.status === 0 && !r.error) return { ok: true, out: r.stdout ?? '' }; // --showConfig reads the stdout
+  // ENOBUFS (output > MAX_BUFFER) also arrives with the killSignal, but is not a timeout: what came is diagnostic
   const out = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim();
-  // causa quando a saida nao diz nada: errno do spawn, sinal (SIGKILL do OOM killer, shim que se mata)
-  // ou o exit code. A parte do out: so aviso do Node no stderr tambem nao diz nada
+  // cause when the output says nothing: spawn errno, signal (SIGKILL from the OOM killer, a shim that kills itself)
+  // or the exit code. The out part: only a Node warning on stderr also says nothing
   const falha = r.error?.code ?? (r.signal ? `morto por ${r.signal}` : `exit ${r.status}`);
   return { ok: false, out, falha };
 }
 
 /**
- * Saida do eslint --format=json (stdout+stderr do run) -> { diag, motivo }.
- * O JSON e uma linha so (console.log): achado linha a linha pra sobreviver a warning do Node/plugin
- * no stderr. diag sai no formato do antigo unix (file:line:col: msg [Error|Warning/rule]), erro antes
- * de warning pro corte em 15 nao esconder erro. motivo = 1a linha util do resto (causa de um crash);
- * sem nenhuma, a falha do run (exit code, sinal, errno).
+ * Output of eslint --format=json (stdout+stderr of the run) -> { diag, motivo }.
+ * The JSON is a single line (console.log): finding line by line to survive a Node/plugin warning
+ * on stderr. diag comes out in the format of the old unix (file:line:col: msg [Error|Warning/rule]), error before
+ * warning so the cut at 15 does not hide an error. motivo = 1st useful line of the rest (cause of a crash);
+ * with none, the failure of the run (exit code, signal, errno).
  */
 function eslintSaida(out, falha = 'sem saida') {
   let results = null;
@@ -467,7 +467,7 @@ function eslintSaida(out, falha = 'sem saida') {
   for (const l of out.split('\n')) {
     const s = l.trim();
     if (/^(\[\s*[{\]]|\{")/.test(s)) {
-      // so o array de resultados do eslint (itens com filePath) conta; outro JSON nao vira "causa"
+      // only the array of eslint results (items with filePath) counts; another JSON does not become a "cause"
       try {
         const v = JSON.parse(s);
         const ok = Array.isArray(v) && v.every((res) => typeof res?.filePath === 'string');
@@ -477,7 +477,7 @@ function eslintSaida(out, falha = 'sem saida') {
       }
       continue;
     }
-    // banner de crash ("Oops! Something went wrong!", "ESLint: 9.x") e warning do Node nao dizem a causa
+    // crash banner ("Oops! Something went wrong!", "ESLint: 9.x") and Node warning do not say the cause
     if (s && !/^(Oops! Something went wrong|ESLint: \d|\(node:\d+\)|\(Use `node )/.test(s)) resto.push(s);
   }
   const diag = (results ?? [])
@@ -493,11 +493,11 @@ function eslintSaida(out, falha = 'sem saida') {
 }
 
 /**
- * tsc que sai != 0 sem nenhum `error TSnnnn` nao chegou a checar (crash, modulo faltando, OOM).
- * Motivo = a linha do erro (`Error: Cannot find module`, `FATAL ERROR: ... heap out of memory`); sem
- * ela (throw de string/objeto, rejection), a 1a linha fora da moldura do throw do Node — `arquivo:linha`
- * e o trecho de codigo acima do `^` — e fora do aviso do Node (`(node:N) ...`, `(Use \`node ...`).
- * Sem nenhuma, a falha do run (exit code, sinal, errno).
+ * tsc that exits != 0 with no `error TSnnnn` did not get to check (crash, missing module, OOM).
+ * Reason = the error line (`Error: Cannot find module`, `FATAL ERROR: ... heap out of memory`); without
+ * it (throw of a string/object, rejection), the 1st line outside the frame of the Node throw — `arquivo:linha`
+ * and the code snippet above the `^` — and outside the Node warning (`(node:N) ...`, `(Use \`node ...`).
+ * With none, the failure of the run (exit code, signal, errno).
  */
 function tscMotivo(out, falha = 'sem saida') {
   const linhas = out.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -510,8 +510,8 @@ function tscMotivo(out, falha = 'sem saida') {
   return (erro ?? util ?? falha).slice(0, 160);
 }
 
-/** fila e lock decidem qual binario roda: o dir tem que ser NOSSO e fechado (em Linux o /tmp e de todos).
- *  null = pronto; senao o motivo, que vai pra nota do PostToolUse */
+/** queue and lock decide which binary runs: the dir has to be OURS and closed (on Linux /tmp belongs to everyone).
+ *  null = ready; otherwise the reason, which goes to the PostToolUse note */
 function cacheInutilizavel() {
   try {
     mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
@@ -519,7 +519,7 @@ function cacheInutilizavel() {
     if (st.isSymbolicLink()) return 'symlink';
     if (!st.isDirectory()) return 'nao e diretorio';
     if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return `dono uid ${st.uid}`;
-    if ((st.mode & 0o077) !== 0) chmodSync(cacheDir, 0o700); // dir criado por versao antiga (0755)
+    if ((st.mode & 0o077) !== 0) chmodSync(cacheDir, 0o700); // dir created by an old version (0755)
     return null;
   } catch (err) {
     return String(err.code ?? err.message);
@@ -537,11 +537,11 @@ function vivo(pid) {
   }
 }
 
-/** dono do lock: { pid, warm } ou null se o lock nao existe / ja morreu */
+/** lock owner: { pid, warm } or null if the lock does not exist / already died */
 function donoDoLock(path) {
   try {
     const conteudo = readFileSync(path, 'utf8').trim();
-    // vazio e recente: outro hook acabou de criar (wx) e vai escrever o pid. Roubar aqui = dois tsc.
+    // empty and recent: another hook just created it (wx) and will write the pid. Stealing here = two tsc.
     if (!conteudo) return Date.now() - statSync(path).mtimeMs < LOCK_VAZIO_MS ? { pid: 0, warm: false } : null;
     const [a, b] = conteudo.split(' ');
     const warm = a === 'warm';
@@ -553,14 +553,14 @@ function donoDoLock(path) {
   }
 }
 
-/** lock atomico (O_EXCL): check-then-write deixava dois hooks rodarem juntos. Dono morto = roubavel. */
+/** atomic lock (O_EXCL): check-then-write let two hooks run together. Dead owner = stealable. */
 function acquireLock(path) {
   for (let tentativa = 0; tentativa < 2; tentativa++) {
     try {
       writeFileSync(path, String(process.pid), { flag: 'wx' });
       return true;
     } catch (err) {
-      if (err.code !== 'EEXIST') return true; // lock e otimizacao, nao correcao: falha de FS => segue
+      if (err.code !== 'EEXIST') return true; // lock is an optimization, not correctness: FS failure => go on
       if (donoDoLock(path)) return false;
       try {
         unlinkSync(path);
@@ -579,7 +579,7 @@ function releaseLock(path) {
 const hashDe = (texto) => createHash('sha1').update(texto).digest('hex').slice(0, 12);
 const filaDa = (input) => join(cacheDir, `fila-${hashDe(String(input.session_id ?? 'sem-sessao'))}.jsonl`);
 
-/** projeto com typecheck declarado + tsc instalado + tsconfig: a mesma regra do tsc antigo */
+/** project with typecheck declared + tsc installed + tsconfig: the same rule as the old tsc */
 function tsconfigDe(root) {
   if (!readScripts(root).typecheck) return null;
   if (!existsSync(join(root, 'node_modules', '.bin', 'tsc'))) return null;
@@ -603,8 +603,8 @@ function postToolUse(input) {
   const rel = relative(root, resolve(file));
   const cacheErro = cacheInutilizavel();
 
-  // typecheck fica pro Stop: so enfileira. Append de uma linha curta e atomico (O_APPEND), entao
-  // edicoes paralelas nao perdem entrada. Edicao fora da fila o Stop nunca ve: nota, nunca silencio.
+  // typecheck is left for Stop: only enqueues. Append of a short line is atomic (O_APPEND), so
+  // parallel edits do not lose an entry. An edit outside the queue is never seen by Stop: note, never silence.
   let semFila = null;
   if (TS_EXT.test(file) && tsconfigDe(root)) {
     if (cacheErro) semFila = `dir de cache ${cacheDir} inutilizavel (${cacheErro})`;
@@ -622,8 +622,8 @@ function postToolUse(input) {
   const eslintBin = join(root, 'node_modules', '.bin', 'eslint');
   if (!scripts.lint || !existsSync(eslintBin)) return avisa(nota);
 
-  // sem dir de cache confiavel roda sem lock: lint duplicado custa CPU, lint pulado custa o gate.
-  // Sem sbx o eslint roda sem nenhuma escrita (so /dev/null) — ainda no sandbox.
+  // without a trusted cache dir it runs without a lock: duplicate lint costs CPU, skipped lint costs the gate.
+  // Without the sbx eslint runs with no write at all (only /dev/null) — still in the sandbox.
   const lock = cacheErro ? null : join(cacheDir, `${hashDe(root)}.lint.lock`);
   if (lock && !acquireLock(lock)) return avisa(nota);
   let r;
@@ -632,12 +632,12 @@ function postToolUse(input) {
   } finally {
     if (lock) releaseLock(lock);
   }
-  if (r.ok || r.timedOut) return avisa(nota); // estouro sem erro conhecido: silencio (CB-09)
+  if (r.ok || r.timedOut) return avisa(nota); // timeout with no known error: silence (CB-09)
 
-  // exit 1 = diagnostico; exit 2 = eslint quebrado (config, plugin, flag): avisa sem bloquear
+  // exit 1 = diagnostic; exit 2 = broken eslint (config, plugin, flag): warns without blocking
   const { diag, motivo } = eslintSaida(r.out, r.falha);
   if (!diag.length) return avisa(`[gate local] eslint nao rodou: ${motivo}`, nota);
-  // exit 2 descarta o stdout: a nota do typecheck vai junto no stderr
+  // exit 2 discards the stdout: the typecheck note goes along on stderr
   process.stderr.write(
     [
       `[gate local] A edicao em ${rel} nao passa no lint. Corrija antes de seguir:`,
@@ -651,7 +651,7 @@ function postToolUse(input) {
   return 2;
 }
 
-/** nota pro agente sem bloquear (exit 0 + additionalContext); sem nota nenhuma, silencio */
+/** note to the agent without blocking (exit 0 + additionalContext); with no note at all, silence */
 function avisa(...notas) {
   const texto = notas.filter(Boolean).join('\n');
   if (texto) {
@@ -663,10 +663,10 @@ function avisa(...notas) {
 // ---------------------------------------------------------------- Stop
 
 /**
- * Consome a fila da sessao: rename atomico, entao um append concorrente cai na fila NOVA. A tomada
- * (`fila-<sessao>.jsonl.<pid>`) so e apagada no fim do Stop, por quem chama: Stop morto no meio (Esc,
- * kill) deixa ela pra tras e o proximo Stop da sessao adota a de dono morto. Antes ela sumia logo apos
- * a leitura e a edicao se perdia calada — o FILA_STALE_MS so limpa arquivo, nao devolve edicao.
+ * Consumes the session queue: atomic rename, so a concurrent append lands in the NEW queue. The taking
+ * (`fila-<sessao>.jsonl.<pid>`) is only deleted at the end of Stop, by the caller: a Stop killed midway (Esc,
+ * kill) leaves it behind and the next Stop of the session adopts the one with a dead owner. Before, it vanished
+ * right after the read and the edit was lost silently — FILA_STALE_MS only cleans a file, never returns an edit.
  */
 function consomeFila(input) {
   const fila = filaDa(input);
@@ -679,7 +679,7 @@ function consomeFila(input) {
   for (const nome of nomes) {
     const sufixo = nome.startsWith(prefixo) ? nome.slice(prefixo.length) : '';
     const pid = /^\d+$/.test(sufixo) ? Number(sufixo) : 0;
-    // dono vivo = outro Stop desta sessao ainda no meio. O nosso pid ainda nao tomou nada: e de um morto
+    // live owner = another Stop of this session still midway. Our pid has not taken anything yet: it is from a dead one
     if (pid && (pid === process.pid || !vivo(pid))) tomadas.push(join(cacheDir, nome));
   }
   const porRaiz = new Map();
@@ -689,8 +689,8 @@ function consomeFila(input) {
         try {
           const { root, rel } = JSON.parse(linha);
           if (typeof root !== 'string' || typeof rel !== 'string') continue;
-          // a fila decide qual node_modules/.bin/tsc roda: so aceita o que o PostToolUse gravaria
-          // (raiz de projeto real dentro do home, arquivo dentro dela)
+          // the queue decides which node_modules/.bin/tsc runs: it only accepts what PostToolUse would write
+          // (real project root inside the home, file inside it)
           if (findProjectRoot(root) !== root || isAbsolute(rel) || normalize(rel).startsWith('..')) continue;
           if (!porRaiz.has(root)) porRaiz.set(root, new Set());
           porRaiz.get(root).add(normalize(rel));
@@ -698,7 +698,7 @@ function consomeFila(input) {
       }
     } catch {}
   };
-  // orfas antes do rename: a de pid igual ao nosso seria sobrescrita por ele
+  // orphans before the rename: the one with a pid equal to ours would be overwritten by it
   for (const orfa of tomadas) le(orfa);
   const tomada = `${fila}.${process.pid}`;
   try {
@@ -709,14 +709,14 @@ function consomeFila(input) {
   return { porRaiz, tomadas };
 }
 
-/** projeto nao checado neste Stop volta pra fila: o proximo Stop tenta de novo */
+/** project not checked in this Stop goes back to the queue: the next Stop tries again */
 function reenfileira(input, root, rels) {
   try {
     appendFileSync(filaDa(input), [...rels].map((rel) => `${JSON.stringify({ root, rel })}\n`).join(''));
   } catch {}
 }
 
-/** fila de sessao que nunca teve Stop (crash, subagent com outra sessao) nao acumula pra sempre */
+/** queue of a session that never had a Stop (crash, subagent with another session) does not accumulate forever */
 function limpaFilasVelhas() {
   let nomes = [];
   try {
@@ -727,13 +727,13 @@ function limpaFilasVelhas() {
     try {
       const p = join(cacheDir, nome);
       if (Date.now() - statSync(p).mtimeMs > FILA_STALE_MS) unlinkSync(p);
-    } catch {} // corrida com outro Stop nao aborta a limpeza das outras
+    } catch {} // race with another Stop does not abort the cleanup of the others
   }
 }
 
-// Vigia do warm (codigo fixo, fora do sandbox): sobe o tsc sandboxed num grupo proprio e mata o grupo
-// em WARM_MAX_MS ou quando o tsc sai. Sem ele, um tsc plantado que forca o timeout virava daemon que
-// sobrevive a sessao (lv7 T2). O sandboxed nao sinaliza o vigia (signal so same-sandbox).
+// Warm watchdog (fixed code, outside the sandbox): starts the sandboxed tsc in its own group and kills the group
+// at WARM_MAX_MS or when tsc exits. Without it, a planted tsc that forces the timeout became a daemon that
+// outlives the session (lv7 T2). The sandboxed one does not signal the watchdog (signal only same-sandbox).
 const VIGIA = `const [ms, cmd, ...args] = process.argv.slice(1);
 const c = require('node:child_process').spawn(cmd, args, { detached: true, stdio: 'ignore' });
 const mata = () => { try { process.kill(-c.pid, 'SIGKILL'); } catch {} };
@@ -741,8 +741,8 @@ const t = setTimeout(mata, Number(ms));
 c.on('exit', () => { clearTimeout(t); mata(); });
 c.on('error', () => process.exit(1));`;
 
-/** tsc frio acima do budget: morto pelo timeout ele nao grava o tsbuildinfo e o cache nunca esquenta.
- *  Roda um em background (teto WARM_MAX_MS), com o vigia como dono do lock ate terminar (`warm <pid>`). */
+/** cold tsc above the budget: killed by the timeout it does not write the tsbuildinfo and the cache never warms up.
+ *  Runs one in the background (ceiling WARM_MAX_MS), with the watchdog as lock owner until it finishes (`warm <pid>`). */
 function aquece(lock, tscBin, args, root, sbx) {
   try {
     const { cmd, argv, env } = emSandbox(tscBin, args, sbx, root);
@@ -763,17 +763,17 @@ function aquece(lock, tscBin, args, root, sbx) {
 }
 
 const DIAG = /^(.+?)\(\d+,\d+\): error TS\d+/;
-// Erro causado pelas flags que o hook poe cita `--incremental`/`--tsBuildInfoFile` (TS5074; TS5053 e TS5023
-// em TS antigo) ou o tsbuildinfo (TS5033: nao grava, com disco cheio ou dir no lugar). TS5xxx de config
-// (TS5110, TS5023, TS5069 no tsconfig) sai igual sem elas: o 2o tsc so gastava budget (~2s num projeto
-// de 340 arquivos, tsc 5.9.3) pra devolver a mesma linha.
+// Error caused by the flags that the hook adds cites `--incremental`/`--tsBuildInfoFile` (TS5074; TS5053 and TS5023
+// on old TS) or the tsbuildinfo (TS5033: does not write, with a full disk or a dir in its place). Config TS5xxx
+// (TS5110, TS5023, TS5069 in the tsconfig) comes out the same without them: the 2nd tsc only spent budget (~2s in
+// a project of 340 files, tsc 5.9.3) to return the same line.
 const TS5_DO_INCREMENTAL = /error TS5\d{3}:.*('(--)?(incremental|tsBuildInfoFile)'|[./]tsbuildinfo')/;
-// Codigos do parser/scanner (erro de sintaxe), nao o range TS1xxx inteiro: TS1192, TS1259, TS1479 sao
-// semanticos, nao fazem o tsc pular nada e virariam aviso eterno em projeto com erro pre-existente.
-// Derivada do typescript 5.9.3 (lv7 T1 2026-10-06): codigos referenciados no Parser/scanner do
-// typescript.js que nao aparecem em createTypeChecker nem em createBinder, conferidos com ~85 arquivos
-// quebrados no tsc real. TS2657 (2 raizes JSX) e do parser apesar do 2xxx. TS1003/1005/1110/1136 tem
-// sites raros no checker: no pior caso, um aviso a mais. Regerar assim quando o TypeScript subir.
+// Codes of the parser/scanner (syntax error), not the whole TS1xxx range: TS1192, TS1259, TS1479 are
+// semantic, do not make tsc skip anything and would become an eternal warning in a project with a pre-existing error.
+// Derived from typescript 5.9.3 (lv7 T1 2026-10-06): codes referenced in the Parser/scanner of
+// typescript.js that do not appear in createTypeChecker nor in createBinder, checked against ~85 broken
+// files on the real tsc. TS2657 (2 JSX roots) is from the parser despite the 2xxx. TS1003/1005/1110/1136 have
+// rare sites in the checker: in the worst case, one extra warning. Regenerate this way when TypeScript goes up.
 const SINTAXE = new RegExp(
   `error TS(${[
     1002, 1003, 1005, 1010, 1011, 1012, 1068, 1109, 1110, 1124, 1125, 1126, 1127, 1128, 1129, 1130, 1131, 1132,
@@ -782,35 +782,35 @@ const SINTAXE = new RegExp(
   ].join('|')}):`,
 );
 
-// Tsc que nao checou os arquivos do turno avisa, nunca fica em silencio. Nao volta pra fila: tsc
-// quebrado quebra de novo, e reenfileirar rodaria (um OOM, ate o budget) todo Stop, com ou sem .ts
-// editado. O proximo .ts editado tenta de novo.
+// Tsc that did not check the files of the turn warns, never stays silent. It does not go back to the queue: a broken
+// tsc breaks again, and re-enqueuing would run (an OOM, up to the budget) on every Stop, with or without an edited
+// .ts. The next edited .ts tries again.
 const naoRodou = (root, motivo) =>
   `[gate local] typecheck de ${root} nao rodou: ${motivo}\n` +
   `Arquivos deste turno nao checados; rode \`cd ${root} && pnpm typecheck\`.`;
 
 /**
- * Config "solution" (`"files": []` + `references`, o template do Vite): `tsc -p` sai 0 sem checar nada.
- * Cada arquivo do turno vai pro primeiro projeto que o inclui entre os que o `tsc -b` da raiz alcanca,
- * em profundidade: refs na ordem declarada e, depois de cada uma, as refs dela ainda nao vistas (solution
- * aninhada, raiz -> ./web -> web/tsconfig.app.json; lib so referenciada pelo app). Ref ja listada antes
- * (pela raiz ou outra ref) fica onde apareceu primeiro; a ordem nao e a de build do `tsc -b`, que poe
- * dependencia antes. Arquivo em duas refs e checado so na primeira dessa ordem.
- * Quem resolve extends/include/exclude e o proprio tsc: `--showConfig` lista os arquivos sem checar tipo.
- * Arquivo que nenhuma ref inclui fica calado, como arquivo fora do include de um tsconfig comum (o
- * `tsc -b` do projeto tambem nao o checa).
- * -> { grupos: Map<config, Set<rel>>, pendentes: Set<rel> (sem budget, voltam pra fila), aviso }
+ * "solution" config (`"files": []` + `references`, the Vite template): `tsc -p` exits 0 without checking anything.
+ * Each file of the turn goes to the first project that includes it among those that the `tsc -b` of the root reaches,
+ * depth-first: refs in the declared order and, after each one, its refs not yet seen (nested
+ * solution, root -> ./web -> web/tsconfig.app.json; lib only referenced by the app). A ref already listed before
+ * (by the root or another ref) stays where it appeared first; the order is not the build order of `tsc -b`, which puts
+ * the dependency first. A file in two refs is checked only in the first of this order.
+ * Who resolves extends/include/exclude is tsc itself: `--showConfig` lists the files without checking types.
+ * A file that no ref includes stays quiet, like a file outside the include of an ordinary tsconfig (the
+ * `tsc -b` of the project does not check it either).
+ * -> { grupos: Map<config, Set<rel>>, pendentes: Set<rel> (no budget, go back to the queue), aviso }
  */
 function projetosDoTurno(root, tsconfig, rels) {
   const comum = { grupos: new Map([[tsconfig, rels]]), pendentes: new Set(), aviso: null };
-  // sem "references" nem chama o tsc (o caso comum: Next, lib)
+  // without "references" it does not even call tsc (the common case: Next, lib)
   if (!lerTexto(join(root, tsconfig)).includes('"references"')) return comum;
   const tscBin = join(root, 'node_modules', '.bin', 'tsc');
   const sbx = sbxDe(root);
-  // fatal = o tsc nem respondeu; sem fatal, ele leu a config e reportou o erro dela (TS5023, TS18003)
+  // fatal = tsc did not even respond; without fatal, it read the config and reported its error (TS5023, TS18003)
   const mostra = (cfg) => {
     const timeout = Math.min(SHOWCONFIG_MS, STOP_BUDGET_MS - (Date.now() - t0) - 1_500);
-    // menos de 1s nao e timeout de verdade: estourar viraria "nao rodou" falso e tiraria o arquivo da fila
+    // less than 1s is not a real timeout: blowing it would become a false "nao rodou" and take the file out of the queue
     if (timeout < 1_000) return { semBudget: true };
     const r = run(tscBin, ['--showConfig', '-p', cfg], root, timeout, sbx);
     if (r.timedOut) return { falha: 'timeout', fatal: true };
@@ -823,11 +823,11 @@ function projetosDoTurno(root, tsconfig, rels) {
   };
   const raiz = mostra(tsconfig);
   if (raiz.semBudget) return { ...comum, grupos: new Map(), pendentes: rels };
-  // raiz sem resposta: o `tsc -p` de uma solution sairia 0 calado. Raiz com erro de config: o `tsc -p` reporta
+  // root without a response: the `tsc -p` of a solution would exit 0 silently. Root with a config error: the `tsc -p` reports
   if (raiz.fatal) return { ...comum, grupos: new Map(), aviso: naoRodou(root, `--showConfig -p ${tsconfig}: ${raiz.falha}`) };
   if (!raiz.json?.references?.length || raiz.json.files?.length) return comum;
-  // `--showConfig` devolve o path da ref como escrito: relativo ao dir da config que a declara. Mesma
-  // regra do tsc: path que nao e .json e o diretorio do tsconfig.json
+  // `--showConfig` returns the path of the ref as written: relative to the dir of the config that declares it. Same
+  // rule as tsc: a path that is not .json is the directory of tsconfig.json
   const refsDe = (cfg, json) =>
     (Array.isArray(json?.references) ? json.references : []).map((ref) => {
       const p = resolve(root, dirname(cfg), String(ref?.path));
@@ -836,7 +836,7 @@ function projetosDoTurno(root, tsconfig, rels) {
   const grupos = new Map();
   const faltam = new Set(rels);
   const fila = refsDe(tsconfig, raiz.json);
-  // ciclo de refs (o tsc recusa, mas o hook nao pode rodar em loop) e ref repetida nao voltam pra fila
+  // ref cycle (tsc refuses it, but the hook cannot run in a loop) and repeated ref do not go back to the queue
   const vistas = new Set([normalize(tsconfig), ...fila]);
   let erro = null;
   let semBudget = false;
@@ -847,8 +847,8 @@ function projetosDoTurno(root, tsconfig, rels) {
       semBudget = true;
       break;
     }
-    // ref quebrada nao derruba as outras: o arquivo pode estar numa ref seguinte. Ref que nem responde
-    // (timeout) para o laco: as seguintes so queimariam mais budget
+    // a broken ref does not take down the others: the file may be in a following ref. A ref that does not even respond
+    // (timeout) stops the loop: the following ones would only burn more budget
     if (r.falha) {
       erro ??= `--showConfig -p ${cfg}: ${r.falha}`;
       if (r.fatal) break;
@@ -858,7 +858,7 @@ function projetosDoTurno(root, tsconfig, rels) {
     const doCfg = [...faltam].filter((rel) => inclui.has(resolve(root, rel)));
     if (doCfg.length) grupos.set(cfg, new Set(doCfg));
     for (const rel of doCfg) faltam.delete(rel);
-    // refs desta ainda nao vistas vem logo depois dela, antes das irmas que faltam (busca em profundidade)
+    // refs of this one not yet seen come right after it, before the missing siblings (depth-first search)
     const novas = refsDe(cfg, r.json).filter((c) => !vistas.has(c));
     for (const c of novas) vistas.add(c);
     fila.unshift(...novas);
@@ -869,22 +869,22 @@ function projetosDoTurno(root, tsconfig, rels) {
 }
 
 /**
- * { erros, pendente, aviso }: pendente = nao deu pra checar agora, volta pra fila. principal = o tsconfig
- * da raiz; ref de solution tem tsbuildinfo e marca de lento proprios (um so por raiz invalidaria o cache
- * a cada troca de ref).
+ * { erros, pendente, aviso }: pendente = could not be checked now, goes back to the queue. principal = the tsconfig
+ * of the root; a solution ref has its own tsbuildinfo and slow mark (a single one per root would invalidate the cache
+ * on every change of ref).
  */
 function typecheck(root, config, rels, principal = true) {
   const nada = { erros: [], pendente: false, aviso: null };
   const chave = principal ? hashDe(root) : hashDe(join(root, config));
   const nome = principal ? root : join(root, config);
-  // projeto marcado lento (so roda sem --incremental e estoura o budget): fora do Stop por LENTO_MS
+  // project marked slow (only runs without --incremental and blows the budget): out of Stop for LENTO_MS
   const lento = join(cacheDir, `${chave}.lento`);
   try {
     if (Date.now() - statSync(lento).mtimeMs < LENTO_MS) return nada;
   } catch {}
   const lock = join(cacheDir, `${hashDe(root)}.lock`);
-  // outra sessao checando o mesmo projeto: espera um pouco (o tsc dela costuma acabar) antes de
-  // devolver pra fila. Lock de warm em curso: nem espera, o cache ainda esta sendo construido.
+  // another session checking the same project: waits a bit (its tsc usually finishes) before
+  // giving it back to the queue. Warm lock in progress: does not even wait, the cache is still being built.
   let pegou = acquireLock(lock);
   while (!pegou && !donoDoLock(lock)?.warm && Date.now() - t0 < LOCK_WAIT_MS) {
     dorme(250);
@@ -896,14 +896,14 @@ function typecheck(root, config, rels, principal = true) {
     releaseLock(lock);
     return { ...nada, pendente: true };
   }
-  // tsbuildinfo mora no sbx: e o unico lugar onde o tsc (sandboxed) pode escrever
+  // tsbuildinfo lives in the sbx: it is the only place where tsc (sandboxed) can write
   const sbx = sbxDe(root);
   if (!sbx) {
     releaseLock(lock);
     return { ...nada, aviso: naoRodou(root, `dir de trabalho do sandbox inutilizavel (${cacheDir}/sbx-${hashDe(root)})`) };
   }
   const tscBin = join(root, 'node_modules', '.bin', 'tsc');
-  // nome da ref termina em `.tsbuildinfo`: e o que o TS5_DO_INCREMENTAL reconhece num TS5033
+  // name of the ref ends in `.tsbuildinfo`: it is what TS5_DO_INCREMENTAL recognizes in a TS5033
   const buildInfo = join(sbx, principal ? 'tsbuildinfo' : `${chave}.tsbuildinfo`);
   const args = ['--noEmit', '--pretty', 'false', '--incremental', '--tsBuildInfoFile', buildInfo, '-p', config];
   let r;
@@ -913,15 +913,15 @@ function typecheck(root, config, rels, principal = true) {
   try {
     r = run(tscBin, args, root, restante, sbx);
     if (!r.ok && !r.timedOut && TS5_DO_INCREMENTAL.test(r.out)) {
-      // o tsc recusou as flags do incremental -> fallback sem elas. Timeout 0 seria
-      // "sem timeout" no spawnSync: o minimo e 1ms (estoura na hora).
+      // tsc refused the incremental flags -> fallback without them. Timeout 0 would be
+      // "no timeout" in spawnSync: the minimum is 1ms (blows right away).
       incremental = false;
       const resto = STOP_BUDGET_MS - (Date.now() - t0);
-      // outro projeto do mesmo Stop gastou o budget: estourar aqui nao prova que este e lento (N7)
+      // another project of the same Stop spent the budget: blowing it here does not prove this one is slow (N7)
       budgetCheio = resto >= STOP_BUDGET_MS * 0.75;
       r = run(tscBin, ['--noEmit', '--pretty', 'false', '-p', config], root, Math.max(resto, 1), sbx);
     }
-    // so o incremental tem cache pra aquecer: um warm do fallback morreria no TS5xxx e o stall voltava
+    // only the incremental has a cache to warm: a warm of the fallback would die on TS5xxx and the stall would come back
     if (r.timedOut && incremental) lockDoWarm = aquece(lock, tscBin, args, root, sbx);
   } finally {
     if (!lockDoWarm) releaseLock(lock);
@@ -951,10 +951,10 @@ function typecheck(root, config, rels, principal = true) {
   }
   if (r.ok) return nada;
   const linhas = r.out.split('\n');
-  // exit != 0 sem nenhum `error TSnnnn`: crash, modulo faltando, OOM, saida vazia
+  // exit != 0 with no `error TSnnnn`: crash, missing module, OOM, empty output
   if (!linhas.some((l) => /error TS\d+/.test(l))) return { ...nada, aviso: naoRodou(root, tscMotivo(r.out, r.falha)) };
-  // com --pretty false a linha de fonte e `caminho(l,c): error TSnnnn`: compara o CAMINHO, nao substring
-  // (`index.ts` casava `src/deep/index.ts`, `a.ts` casava `a.tsx`). Local num .json e config, nao fonte.
+  // with --pretty false the source line is `caminho(l,c): error TSnnnn`: compares the PATH, not a substring
+  // (`index.ts` matched `src/deep/index.ts`, `a.ts` matched `a.tsx`). A location in a .json is config, not source.
   const fonte = (l) => {
     const m = DIAG.exec(l);
     return m && !/\.json$/i.test(m[1]) ? m[1] : null;
@@ -964,14 +964,14 @@ function typecheck(root, config, rels, principal = true) {
     const f = fonte(l);
     return f !== null && doTurno(f);
   };
-  // TS6305 = import de projeto referenciado ainda sem build. O local e quem importa, mas o agente nao
-  // conserta com Edit (e `tsc -b`) e o tsc checa o resto assim mesmo (5.9.3): aviso, nunca bloqueio
+  // TS6305 = import of a referenced project with no build yet. The location is the importer, but the agent does not
+  // fix it with Edit (it is `tsc -b`) and tsc checks the rest anyway (5.9.3): warning, never a block
   const semBuild = (l) => /error TS6305\b/.test(l);
   const erros = linhas.filter((l) => noTurno(l) && !semBuild(l));
   const imports = linhas.filter((l) => noTurno(l) && semBuild(l)).length;
-  // o tsc pula a checagem semantica de TODOS os arquivos com erro global ou de config (sem local, ou no
-  // tsconfig: TS2688, TS18003, TS5102) ou com erro de sintaxe em qualquer arquivo. Fora do turno, os
-  // arquivos do turno nao foram checados, mesmo sem erro neles (no turno, o proprio erro ja bloqueia).
+  // tsc skips the semantic check of ALL files with a global or config error (no location, or in the
+  // tsconfig: TS2688, TS18003, TS5102) or with a syntax error in any file. Outside the turn, the files
+  // of the turn were not checked, even with no error in them (in the turn, the error itself already blocks).
   const pulou = linhas.find((l) => {
     if (!/error TS\d+/.test(l)) return false;
     const f = fonte(l);
@@ -987,13 +987,13 @@ function typecheck(root, config, rels, principal = true) {
 }
 
 function stop(input) {
-  // sem dir nao ha fila pra ler, e o Stop nao sabe se o turno editou .ts: a nota sai no PostToolUse
+  // no dir, no queue to read, and Stop does not know if the turn edited .ts: the note comes out in PostToolUse
   if (cacheInutilizavel()) return 0;
   const { porRaiz, tomadas } = consomeFila(input);
   limpaFilasVelhas();
   const code = checaTurno(input, porRaiz);
-  // so no fim: o que nao foi checado ja voltou pra fila e o resultado ja saiu no stdout. Excecao no
-  // checaTurno pula isto de proposito: a tomada fica e o proximo Stop adota.
+  // only at the end: what was not checked already went back to the queue and the result already went to stdout.
+  // An exception in checaTurno skips this on purpose: the taking stays and the next Stop adopts it.
   for (const t of tomadas) {
     try {
       unlinkSync(t);
@@ -1016,9 +1016,9 @@ function checaTurno(input, porRaiz) {
     for (const [config, doConfig] of grupos) {
       const { erros, pendente, aviso } = typecheck(root, config, doConfig, config === tsconfig);
       if (pendente) reenfileira(input, root, doConfig);
-      // refs da mesma raiz repetem o mesmo "nao rodou" (sbx inutilizavel, tsc quebrado): sai uma vez
+      // refs of the same root repeat the same "nao rodou" (unusable sbx, broken tsc): it comes out once
       if (aviso && !avisos.includes(aviso)) avisos.push(aviso);
-      // refs da mesma raiz saem num bloco so: a Verificacao e por raiz
+      // refs of the same root come out in a single block: the Verificacao is per root
       const doRoot = problemas.find((p) => p.root === root);
       if (doRoot) doRoot.erros.push(...erros);
       else if (erros.length) problemas.push({ root, erros });
@@ -1036,7 +1036,7 @@ function checaTurno(input, porRaiz) {
     ...avisos,
   ].join('\n\n');
   if (input.stop_hook_active) {
-    // ja esta continuando por causa de um Stop hook: bloquear de novo arrisca loop. Avisa o usuario.
+    // already continuing because of a Stop hook: blocking again risks a loop. Warns the user.
     const total = problemas.reduce((n, p) => n + p.erros.length, 0);
     process.stdout.write(
       JSON.stringify({
@@ -1054,11 +1054,11 @@ function checaTurno(input, porRaiz) {
   return 0;
 }
 
-/** sem sandbox o hook nao roda codigo do projeto; o gate inteiro sai do ar, entao avisa 1x por sessao */
+/** without a sandbox the hook does not run project code; the whole gate goes offline, so it warns 1x per session */
 function avisaSemSandbox(input) {
   if (cacheInutilizavel()) return 0;
   try {
-    // wx = O_EXCL: ja avisou nesta sessao (e nao segue symlink)
+    // wx = O_EXCL: already warned in this session (and does not follow a symlink)
     writeFileSync(join(cacheDir, `sem-sandbox-${hashDe(String(input.session_id ?? 'sem-sessao'))}`), '', { flag: 'wx' });
   } catch {
     return 0;
@@ -1074,8 +1074,8 @@ function main() {
   const input = readInput();
   if (!input) return 0;
   const isStop = process.argv.includes('--stop');
-  // AUC_SEM_SANDBOX=1 finge que nao ha sandbox-exec (teste do ramo Linux no mac): so desliga, nunca
-  // faz o hook rodar eslint/tsc fora do sandbox
+  // AUC_SEM_SANDBOX=1 pretends there is no sandbox-exec (test of the Linux branch on mac): it only turns off, never
+  // makes the hook run eslint/tsc outside the sandbox
   const semSandbox = process.env.AUC_SEM_SANDBOX === '1' || !existsSync(SANDBOX_EXEC);
   if (semSandbox) return isStop ? avisaSemSandbox(input) : 0;
   return isStop ? stop(input) : postToolUse(input);

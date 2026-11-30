@@ -121,7 +121,8 @@ Two warnings:
 | `casa` | "House": the defaults that apply to every repository of one organization. |
 | `AUC_` | Prefix of the environment variables. |
 
-Code comments, deny messages and test names are in Portuguese.
+Code comments are in English. Deny messages, program output, test names, identifiers and the documents in
+`docs/` and `agents/` are in Portuguese.
 
 ## Author
 

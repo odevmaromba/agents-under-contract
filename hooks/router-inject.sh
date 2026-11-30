@@ -18,17 +18,17 @@ PROMPT="$(printf '%s' "$INPUT" | python3 -I -c 'import json,sys; print(json.load
 # line ends before the tail.
 grep -qiE '(^|[^[:alnum:]])(re)?(implementa|implement|cria|criar|create|refator|refactor|corrig|conserta|fix|bug|plano|planeja|plan|build|constro|edita|edit|adiciona|add(s|ed|ing)?([^[:alnum:]]|$)|escrev|write|migra|migrat|deploy|review|revis|test|debug|otimiza|optimi|seguranc|secur|component|endpoint|schema)' <<<"$PROMPT" || exit 0
 
-# Repo fora do padrão da casa sai do Router com um marcador versionado na raiz,
-# sem caminho fixo aqui. Sobe do cwd da sessão e do CLAUDE_PROJECT_DIR, então worktree aninhada no repo
-# (`<repo>/.claude/worktrees/<x>`) herda o da raiz antes de mergear. Para antes do $HOME e da
-# raiz do disco: um marcador solto ali desligaria o Router em todo repo.
+# A repo outside the house standard leaves the Router through a versioned marker at the root,
+# with no fixed path here. It walks up from the session cwd and from CLAUDE_PROJECT_DIR, so a worktree nested
+# in the repo (`<repo>/.claude/worktrees/<x>`) inherits the root one before merging. It stops before $HOME and
+# the disk root: a stray marker there would turn the Router off in every repo.
 MARCADOR='.auc-no-router'
 tem_marcador() {
   local d="${1:-}" home="${HOME:-}"
-  # só caminho absoluto: num relativo sem '/', o ${d%/*} não encurta e o laço não termina
+  # absolute path only: on a relative one without '/', ${d%/*} does not shorten and the loop does not end
   [[ "$d" == /* ]] || return 1
-  # canônico (barra final, '..', symlink): comparado só como texto, "$HOME/" ou "$HOME/x/.." passavam
-  # pela guarda do $HOME. Dir que não existe mais não tem marcador.
+  # canonical (trailing slash, '..', symlink): compared only as text, "$HOME/" or "$HOME/x/.." slipped through
+  # the $HOME guard. A dir that no longer exists has no marker.
   d="$(cd -P -- "$d" 2>/dev/null && pwd -P)" || return 1
   if [ -n "$home" ]; then home="$(cd -P -- "$home" 2>/dev/null && pwd -P)" || home=""; fi
   while [ -n "$d" ] && [ "$d" != "/" ] && [ "$d" != "$home" ]; do
@@ -46,7 +46,7 @@ read -r -d '' DIRECTIVE <<'EOF' || true
 Freios -> skill=none: edit <30 LOC sem mudar fluxo | docs-only | bug obvio | stack mismatch | UI sem mudanca visual. Custo + hot-path: skills-routing.md (ja no contexto).
 EOF
 
-# -I: sem o cwd no sys.path (um json.py no projeto sombreava a stdlib; mesma classe do pr-gate, lv7 T2 item 1)
+# -I: without the cwd in sys.path (a json.py in the project shadowed the stdlib; same class as pr-gate, lv7 T2 item 1)
 python3 -I - "$DIRECTIVE" <<'PYEOF'
 import json, sys
 print(json.dumps({"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":sys.argv[1]}}))

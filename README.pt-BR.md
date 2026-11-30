@@ -124,7 +124,8 @@ Dois avisos:
 | `casa` | Os padrões que valem para todos os repositórios de uma organização. |
 | `AUC_` | Prefixo das variáveis de ambiente. |
 
-Comentários de código, mensagens de negação e nomes de teste estão em português.
+Os comentários de código estão em inglês. Mensagens de negação, saída dos programas, nomes de teste,
+identificadores e os documentos em `docs/` e `agents/` estão em português.
 
 ## Autor
 

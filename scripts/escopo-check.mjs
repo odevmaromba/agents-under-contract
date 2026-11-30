@@ -1,36 +1,36 @@
 #!/usr/bin/env node
 /**
- * escopo:check — valida o escopo de contexto LLM de um repo contra o Contrato de Contexto v1.
+ * escopo:check — validates the LLM context scope of a repo against the Context Contract v1.
  * Doc: ../docs/contrato-escopo-v1.md
  *
- * Uso:
+ * Usage:
  *   node scripts/escopo-check.mjs [path-do-repo]   # default: cwd
- *   node scripts/escopo-check.mjs --json           # saída pra CI
- *   node scripts/escopo-check.mjs --alvo           # trata alvo (1.5k) como falha, não aviso
- *   node scripts/escopo-check.mjs --roteamento-estrito   # R9 e o sub-teto de ORÇ-4 reprovam em vez de avisar
+ *   node scripts/escopo-check.mjs --json           # output for CI
+ *   node scripts/escopo-check.mjs --alvo           # treats target (1.5k) as a failure, not a warning
+ *   node scripts/escopo-check.mjs --roteamento-estrito   # R9 and the ORÇ-4 sub-ceiling fail instead of warning
  *
- * Exit: 0 = pass (avisos permitidos) · 1 = fail de regra · 2 = erro de uso ou erro
- * inesperado do próprio gate (nunca se confunde com o 1: "o gate não rodou" ≠ "o repo
- * está fora do contrato").
+ * Exit: 0 = pass (warnings allowed) · 1 = rule fail · 2 = usage error or unexpected error
+ * of the gate itself (never confused with 1: "the gate did not run" ≠ "the repo
+ * is outside the contract").
  *
- * Os argumentos são lidos de `process.argv` aqui mesmo (`args.includes`): flag nova
- * precisa de linha nesta lista e de teste.
+ * Arguments are read from `process.argv` right here (`args.includes`): a new flag
+ * needs a line in this list and a test.
  *
- * Mede duas coisas diferentes: o CLAUDE.md (+ `@imports`) e a **cadeia de leitura
- * obrigatória** — o que esse arquivo manda ler antes de agir. Ver §D9 abaixo.
+ * Measures two different things: the CLAUDE.md (+ `@imports`) and the **mandatory
+ * reading chain** — what that file orders to be read before acting. See §D9 below.
  *
- * `R9-roteamento` lê, além do repo, o log de roteamento em
- * `docs/ai/metrics/roteamento.jsonl` do repo onde este script mora (canônico,
- * versionado) ou no antigo `state/roteamento-<AAAA-MM>.jsonl`. Sem nenhum dos dois a
- * regra é fail-open: publica **não medido** e não reprova.
+ * `R9-roteamento` reads, besides the repo, the routing log at
+ * `docs/ai/metrics/roteamento.jsonl` of the repo where this script lives (canonical,
+ * versioned) or the old `state/roteamento-<AAAA-MM>.jsonl`. With neither of the two the
+ * rule is fail-open: it publishes **não medido** and does not fail.
  *
- * `R5-orcamento-vN` publica o orçamento aprovado na Fase 6 de uma auditoria de contexto
- * (interna, não incluída neste repo):
- * startup por cenário (ORÇ-1), custo por tarefa-tipo (ORÇ-2), roteamento (ORÇ-3) e
- * descriptions de subagent (ORÇ-4). Todo número carrega instrumento, entrypoint e a
- * versão do Claude Code em que foi medido — sem isso não é publicável.
+ * `R5-orcamento-vN` publishes the budget approved in Phase 6 of a context audit
+ * (internal, not included in this repo):
+ * startup per scenario (ORÇ-1), cost per task type (ORÇ-2), routing (ORÇ-3) and
+ * subagent descriptions (ORÇ-4). Every number carries the instrument, the entrypoint and the
+ * Claude Code version in which it was measured — without that it is not publishable.
  *
- * Zero dependências: roda em qualquer repo com Node 18+, sem install.
+ * Zero dependencies: runs in any repo with Node 18+, no install.
  */
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -38,25 +38,25 @@ import { userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
 const CONTRATO = 'contrato-escopo v1';
-const TOKENS_POR_BYTE = 1 / 2.2; // calibrado contra /context medido em 14 repos (2026-08-18): bytes/2.4 ficava 9.8% baixo
+const TOKENS_POR_BYTE = 1 / 2.2; // calibrated against /context measured in 14 repos (2026-08-18): bytes/2.4 came out 9.8% low
 const ALVO_LOCAL = 1500;
 const TETO_LOCAL = 2500;
-// Cadeia de leitura obrigatória (D9). Teto = 2× o teto local, alvo = 2× o alvo local.
-// Racional: o repo tem direito a UM salto legítimo — o CLAUDE.md manda ler o AGENTS.md
-// ou um doc canônico do projeto — e esse salto pode custar, no pior caso, outro escopo
-// local inteiro. Dois escopos locais é o limite: acima disso a sessão paga mais no
-// "leia antes" do que no escopo declarado, que é exatamente o furo do caso real
-// (688 tokens declarados, ~8.9k reais). Não é número redondo por estética: é o teto
-// local aplicado duas vezes, e sobe/desce junto com ele.
+// Mandatory reading chain (D9). Ceiling = 2× the local ceiling, target = 2× the local target.
+// Rationale: the repo is entitled to ONE legitimate hop — the CLAUDE.md orders reading the AGENTS.md
+// or a canonical project doc — and that hop can cost, in the worst case, another whole local
+// scope. Two local scopes is the limit: above that the session pays more in the
+// "read first" than in the declared scope, which is exactly the hole in the real case
+// (688 tokens declared, ~8.9k real). It is not a round number for aesthetics: it is the local
+// ceiling applied twice, and it goes up/down together with it.
 const ALVO_CADEIA = ALVO_LOCAL * 2;
 const TETO_CADEIA = TETO_LOCAL * 2;
-const CADEIA_PROFUNDIDADE_MAX = 3; // CLAUDE.md → AGENTS.md → doc → doc. O caso real usa 2.
+const CADEIA_PROFUNDIDADE_MAX = 3; // CLAUDE.md → AGENTS.md → doc → doc. The real case uses 2.
 const CADEIA_EXT = /\.(md|mdx|markdown|txt|rst)$/i;
-const AGENTS_PONTEIRO_MAX = 800; // bytes: acima disso AGENTS.md deixou de ser ponteiro
+const AGENTS_PONTEIRO_MAX = 800; // bytes: above that AGENTS.md stopped being a pointer
 const SECOES = ['identificacao', 'mapa', 'comandos', 'decisoes locais', 'divergencias', 'ponteiros'];
 const TOOLING_MORTO = ['.cursorrules', '.windsurfrules', '.aiderrules', '.aider.conf.yml'];
-// o usuario da maquina sai do sistema, nao hardcoded: rodando como outro user,
-// todo `/Users/<outro>/...` legitimo virava falso "path morto".
+// the machine user comes from the system, not hardcoded: running as another user,
+// every legitimate `/Users/<outro>/...` turned into a false "dead path".
 const USUARIO = (() => {
   try {
     return userInfo().username;
@@ -64,44 +64,44 @@ const USUARIO = (() => {
     return process.env.USER ?? '';
   }
 })();
-// R9-roteamento — telemetria de roteamento de subagent (i.4 da auditoria de contexto).
-// Fonte: `state/roteamento-<AAAA-MM>.jsonl`, uma linha por execução de
-// subagent, gravada pelo hook `SubagentStop`. Diretório alternativo: env
-// `AUC_ROTEAMENTO_DIR` (usado pelos testes; não muda nada em uso normal).
+// R9-roteamento — subagent routing telemetry (i.4 of the context audit).
+// Source: `state/roteamento-<AAAA-MM>.jsonl`, one line per subagent
+// execution, written by the `SubagentStop` hook. Alternative directory: env
+// `AUC_ROTEAMENTO_DIR` (used by the tests; changes nothing in normal use).
 //
-// NASCE WARN-ONLY: enquanto o hook que grava o log não estiver aplicado, todo veredito
-// entra em `avisos`, nunca em `problemas`. E a ausência do arquivo do mês é fail-open
-// EXPLÍCITO: avisa e sai 0. Sem essa cláusula o gate ficaria vermelho por construção no
-// dia 1 em todo repo da casa (`npm run escopo:check -- <repo>` roda em fork de cliente
-// também): o log não existe e o KPI 3 de partida é 29,2% em 30 d (170/583) contra teto
-// de 5% — reprova por 5,8×.
+// BORN WARN-ONLY: while the hook that writes the log is not applied, every verdict
+// goes into `avisos`, never into `problemas`. And the absence of the month file is an
+// EXPLICIT fail-open: it warns and exits 0. Without that clause the gate would be red by construction on
+// day 1 in every house repo (`npm run escopo:check -- <repo>` also runs in a client
+// fork): the log does not exist and the starting KPI 3 is 29.2% in 30 d (170/583) against a ceiling
+// of 5% — it fails by 5.8×.
 const R9_WARN_ONLY = true;
-const R9_KPI3_TETO = 0.05; // MECÂNICA em TOPO ≤ 5% das execuções com natureza declarada
-const R9_TIER_INDETERMINADO_BASE = 0.034; // 28/816 transcripts sem `message.model` — baseline, não meta
-const R9_FONTE_INDISPONIVEL_TETO = 0.05; // acima disso a telemetria está cega
-const R9_RET_TOK_TETO = 823; // 20 linhas de retorno pela densidade medida 2,41 B/tok
-const R9_RET_TOK_TETO_DIV4 = 496; // a mesma régua pelo ÷4; entra no relatório, não na decisão
-const R9_RET_TOK_FRACAO = 0.5; // veredito só quando passa de metade das execuções do tipo
+const R9_KPI3_TETO = 0.05; // MECHANICAL in TOP <= 5% of the executions with a declared nature
+const R9_TIER_INDETERMINADO_BASE = 0.034; // 28/816 transcripts without `message.model` — baseline, not a goal
+const R9_FONTE_INDISPONIVEL_TETO = 0.05; // above that the telemetry is blind
+const R9_RET_TOK_TETO = 823; // 20 return lines times the measured density 2.41 B/tok
+const R9_RET_TOK_TETO_DIV4 = 496; // the same ruler by ÷4; goes into the report, not into the decision
+const R9_RET_TOK_FRACAO = 0.5; // verdict only when it goes past half of the executions of the type
 
 /* ────────────────────────────────────────────────────────────────────────────
- * Orçamento vN — aprovado no checkpoint da Fase 6 (bloco D de
- * `decisoes/operador-fase6.md`), texto em `05-plano.md` §5 "Texto literal da seção".
+ * Budget vN — approved at the Phase 6 checkpoint (block D of
+ * `decisoes/operador-fase6.md`), text in `05-plano.md` §5 "Texto literal da seção".
  *
- * Regra que governa o bloco inteiro, e é a primeira do orçamento: **todo número
- * carrega o instrumento**. ORÇ-1 é Total do `/context`, entrypoint `sdk-cli`,
- * leitura headless — e a Fase 4 declara que isso NÃO é o startup real (falta o bloco
- * de 1º turno, 27.327 tok em 2.1.268; o operador trabalha em `cli`). Não há fator de
- * conversão publicável: n=2 na janela de 2.1.268. Por isso ORÇ-1 aqui é **publicado,
- * nunca cobrado** — este script não mede `/context`, e gate que reprova sobre número
- * que não mediu é gate que o operador desliga.
+ * Rule that governs the whole block, and it is the first of the budget: **every number
+ * carries the instrument**. ORÇ-1 is the `/context` Total, entrypoint `sdk-cli`,
+ * headless reading — and Phase 4 declares that this is NOT the real startup (the 1st-turn
+ * block is missing, 27,327 tok in 2.1.268; the operator works in `cli`). There is no publishable
+ * conversion factor: n=2 in the 2.1.268 window. That is why ORÇ-1 here is **published,
+ * never enforced** — this script does not measure `/context`, and a gate that fails on a number
+ * it did not measure is a gate the operator turns off.
  * ──────────────────────────────────────────────────────────────────────────── */
-const VERSAO_CALIBRACAO = '2.1.268'; // Claude Code em que o orçamento vN inteiro foi medido
-const VERSAO_ARQUIVO = '.last-update-result.json'; // `version_to`; nunca lemos `~/.claude.json`
+const VERSAO_CALIBRACAO = '2.1.268'; // Claude Code in which the whole budget vN was measured
+const VERSAO_ARQUIVO = '.last-update-result.json'; // `version_to`; we never read `~/.claude.json`
 
-// ORÇ-1 — startup por cenário. `meta` = ORÇ-1a (min(leitura de 08-18, 60% da de 09-11));
-// `teto` = ORÇ-1b, o número que o gate reprovaria; `hoje` = medido em 2026-09-11.
-// ⚠ ORÇ-1b é TETO PROPOSTO: a aprovação do bloco D traz a ressalva de que o portão
-// publica WARN e não FAIL enquanto os outros dois termos do desconto não executam.
+// ORÇ-1 — startup per scenario. `meta` = ORÇ-1a (min(reading of 08-18, 60% of the one of 09-11));
+// `teto` = ORÇ-1b, the number the gate would fail on; `hoje` = measured on 2026-09-11.
+// ⚠ ORÇ-1b is a PROPOSED CEILING: the approval of block D comes with the caveat that the gate
+// publishes WARN and not FAIL while the other two terms of the discount are not executed.
 const ORC1_CENARIOS = [
   { id: 'C4', rotulo: 'molde templates/', prefixo: 'templates/', meta: 11137, teto: 14618.9, hoje: 18561 },
   { id: 'CB', rotulo: 'platform/governanca', prefixo: 'platform/governanca', meta: 11287, teto: 14868.9, hoje: 18811 },
@@ -110,11 +110,11 @@ const ORC1_CENARIOS = [
 ];
 const ORC1_C1 = { id: 'C1', rotulo: 'fora de repo', meta: 14120, teto: 19591.9, hoje: 23534 };
 
-// ORÇ-2 — custo por tarefa-tipo, em tokens por execução. Unidade = executor
-// (`agent_type`), que é o que está medido. Orçado = prefixo de entrada + retorno ao
-// pai; NÃO orçado = tokens totais do subagent (dominados por cache_read) nem
-// `maxTurns` (campo inexistente nesta versão). Os 5 cobrem 521 de 556 execuções em
-// 30 d. Linhas 1 e 2 são guarda-corpo: os dois tipos não têm frontmatter.
+// ORÇ-2 — cost per task type, in tokens per execution. Unit = executor
+// (`agent_type`), which is what is measured. Budgeted = input prefix + return to the
+// parent; NOT budgeted = total tokens of the subagent (dominated by cache_read) nor
+// `maxTurns` (a field that does not exist in this version). The 5 cover 521 of 556 executions in
+// 30 d. Lines 1 and 2 are guardrails: the two types have no frontmatter.
 const ORC2_POR_EXECUTOR = {
   'workflow-subagent': { exec30d: 315, prefixo: 88500, retorno: 8700, total: 97200, exigivel: false },
   'general-purpose': { exec30d: 118, prefixo: 55900, retorno: 3600, total: 59500, exigivel: false },
@@ -122,19 +122,19 @@ const ORC2_POR_EXECUTOR = {
   'code-review-expert': { exec30d: 28, prefixo: 23600, retorno: 3400, total: 27000, exigivel: true },
   Explore: { exec30d: 24, prefixo: 24000, retorno: 5600, total: 29600, exigivel: true },
 };
-// `S-ORÇ-2`: tipo que não alcança n=3 na janela fica SEM validação, por tipo. O limiar
-// fixo "≥30 de cada tipo" caiu porque `Explore` tem 24 execuções em 30 d: o universo do
-// tipo é o teto, não um limiar escolhido.
+// `S-ORÇ-2`: a type that does not reach n=3 in the window stays WITHOUT validation, per type.
+// The fixed threshold "≥30 of each type" was dropped because `Explore` has 24 executions in 30 d:
+// the universe of the type is the ceiling, not a chosen threshold.
 const ORC2_N_MINIMO = 3;
 
-// ORÇ-4 — descriptions de subagent. Teto do harness (M08) = 15.000 tok somados; medido
-// em 2026-09-11 = 956 tok / 9 agents = 6,4% do teto. O teto do harness NÃO é o binding
-// constraint (15.000 seriam 63,8% de todo o `/context` de C1): quem manda é ORÇ-1b, e
-// por isso o teto interno é guarda-corpo derivado do desenho, não de M08.
+// ORÇ-4 — subagent descriptions. Harness ceiling (M08) = 15,000 tok summed; measured
+// on 2026-09-11 = 956 tok / 9 agents = 6.4% of the ceiling. The harness ceiling is NOT the binding
+// constraint (15,000 would be 63.8% of the whole `/context` of C1): what rules is ORÇ-1b, and
+// that is why the internal ceiling is a guardrail derived from the design, not from M08.
 const ORC4_TETO_HARNESS = 15000; // M08
-const ORC4_TETO_DURO = 2550; // ponto do desenho 2.337 + folga de 2 agents (213 ≈ 2 × 106,2)
-const ORC4_ALERTA = 2350; // o ponto do desenho arredondado: o 23º agent abre revisão
-const ORC4_SUBTETO = 150; // 330 B ÷ 2,2, sob o divisor deste script; 1,41× a média de 106,2
+const ORC4_TETO_DURO = 2550; // design point 2,337 + slack of 2 agents (213 ≈ 2 × 106.2)
+const ORC4_ALERTA = 2350; // the design point rounded: the 23rd agent opens a review
+const ORC4_SUBTETO = 150; // 330 B ÷ 2.2, under the divisor of this script; 1.41× the average of 106.2
 
 const PATHS_MORTOS = [
   /~\/work\b/,
@@ -146,12 +146,12 @@ const PATHS_MORTOS = [
 const args = process.argv.slice(2);
 const asJson = args.includes('--json');
 const alvoEstrito = args.includes('--alvo');
-// `--roteamento-estrito` é o interruptor de R9: sem ele a regra publica WARN, com ele
-// reprova. Existe porque este gate roda na frota inteira — fork de cliente incluído —
-// e o KPI 3 de partida é 29,2% em 30 d contra teto de 5%: ligar o FAIL por padrão
-// deixaria 18 repos vermelhos por um número que é global, não do repo. Ver §R9.
-// O mesmo interruptor governa o sub-teto de ORÇ-4 desde `rev-12` — mesma razão, mesma
-// frota; ver o comentário de `checaOrcamentoVN`.
+// `--roteamento-estrito` is the R9 switch: without it the rule publishes WARN, with it
+// it fails. It exists because this gate runs on the whole fleet — client forks included —
+// and the starting KPI 3 is 29.2% in 30 d against a ceiling of 5%: turning FAIL on by default
+// would leave 18 repos red over a number that is global, not of the repo. See §R9.
+// The same switch governs the ORÇ-4 sub-ceiling since `rev-12` — same reason, same
+// fleet; see the comment of `checaOrcamentoVN`.
 const roteamentoEstrito = args.includes('--roteamento-estrito');
 const repo = resolve(args.find((a) => !a.startsWith('--')) ?? process.cwd());
 
@@ -173,30 +173,30 @@ function tokens(bytes) {
   return Math.round(bytes * TOKENS_POR_BYTE);
 }
 
-/** caminho legível no relatório: relativo ao repo quando está dentro dele */
+/** readable path in the report: relative to the repo when it is inside it */
 function relativo(abs) {
   return abs.startsWith(`${repo}/`) ? abs.slice(repo.length + 1) : abs;
 }
 
 /**
- * Todos os .md sob um diretorio, sem depender de API nova do fs.
+ * All .md files under a directory, without depending on a new fs API.
  *
- * Duas decisões, e elas são diferentes de propósito:
- *  - ARQUIVO resolve por `statSync`, que SEGUE symlink: em `~/.claude/agents` **3 dos
- *    9** agents são symlink para outro repo, e `e.isFile()` é falso em
- *    symlink — o walker via dirent perdia um terço do índice e subestimava o custo em
- *    silêncio, o mesmo modo de falha que o comentário do `readdirSync(recursive)`
- *    abaixo já nomeia. Symlink quebrado cai no `catch` e some.
- *  - RECURSÃO resolve pelo dirent, que NÃO segue symlink de diretório. Descer por
- *    symlink de diretório é o que o walker antigo nunca fez: abriria ciclo (hoje quem
- *    o segurava era o `ELOOP` do SO caindo num `catch` genérico — funcionava por
- *    acidente) e varreria árvore inteira fora do escopo, sem teto de profundidade.
+ * Two decisions, and they are different on purpose:
+ *  - FILE resolves by `statSync`, which FOLLOWS symlinks: in `~/.claude/agents` **3 of the
+ *    9** agents are symlinks to another repo, and `e.isFile()` is false on a
+ *    symlink — the dirent walker lost a third of the index and underestimated the cost
+ *    silently, the same failure mode that the comment on `readdirSync(recursive)`
+ *    below already names. A broken symlink falls into the `catch` and disappears.
+ *  - RECURSION resolves by the dirent, which does NOT follow a directory symlink. Descending through a
+ *    directory symlink is what the old walker never did: it would open a cycle (today what
+ *    held it was the OS `ELOOP` falling into a generic `catch` — it worked by
+ *    accident) and would sweep a whole tree outside the scope, with no depth ceiling.
  */
 function mdRecursivo(dir, acc = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) {
-      mdRecursivo(p, acc); // dirent: só diretório de verdade, nunca symlink de diretório
+      mdRecursivo(p, acc); // dirent: only a real directory, never a directory symlink
       continue;
     }
     if (!e.name.endsWith('.md')) continue;
@@ -204,7 +204,7 @@ function mdRecursivo(dir, acc = []) {
     try {
       st = statSync(p);
     } catch {
-      continue; // symlink quebrado: não existe pro agente, não conta pro orçamento
+      continue; // broken symlink: does not exist for the agent, does not count for the budget
     }
     if (st.isFile()) acc.push(p);
   }
@@ -212,8 +212,8 @@ function mdRecursivo(dir, acc = []) {
 }
 
 function mcpAprovados() {
-  // lista aprovada vive como dado em `config/mcp-aprovados.json` (`{ "aprovados": [...] }`) no repo
-  // onde este script mora; sem o arquivo, vale a lista de exemplo do `return` abaixo
+  // the approved list lives as data in `config/mcp-aprovados.json` (`{ "aprovados": [...] }`) in the repo
+  // where this script lives; without the file, the example list of the `return` below applies
   const candidatos = [join(dirname(new URL(import.meta.url).pathname), '..', 'config', 'mcp-aprovados.json')];
   for (const c of candidatos) {
     try {
@@ -223,7 +223,7 @@ function mcpAprovados() {
   return ['cloudflare', 'context7', 'lean-ctx', 'vercel'];
 }
 
-/** resolve @imports (1 nível de recursão, como o CC faz) e devolve bytes totais + lista */
+/** resolves @imports (1 level of recursion, as CC does) and returns total bytes + list */
 function escopoCarregado(claudeMd) {
   const vistos = new Set();
   let bytes = 0;
@@ -247,43 +247,43 @@ function escopoCarregado(claudeMd) {
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
- * D9 — cadeia de leitura obrigatória
+ * D9 — mandatory reading chain
  *
- * O orçamento media o tamanho do CLAUDE.md e ficava cego pro que ele MANDA ler.
- * Caso que provou o furo (um repo real): CLAUDE.md de 1.513B ≈ 688 tokens, o menor da
- * casa, folgadíssimo no teto — e ≈8.9k tokens de custo real por sessão (o /context
- * media ~8.3k; a diferença é a folga da calibração bytes÷2.2), porque o
- * arquivo abria com "## Ordem de leitura obrigatória" + 8 itens, e o item 2
- * (`AGENTS.md`) mandava ler outros 7. Passava no check pagando 12× o medido.
+ * The budget measured the size of the CLAUDE.md and was blind to what it ORDERS to be read.
+ * Case that proved the hole (a real repo): CLAUDE.md of 1,513B ≈ 688 tokens, the smallest of the
+ * house, well within the ceiling — and ≈8.9k tokens of real cost per session (/context
+ * measured ~8.3k; the difference is the slack of the bytes÷2.2 calibration), because the
+ * file opened with "## Ordem de leitura obrigatória" + 8 items, and item 2
+ * (`AGENTS.md`) ordered reading 7 others. It passed the check while paying 12× the measured.
  *
- * O QUE ISTO É: heurística sobre texto em PT-BR (com um pouco de EN), não
- * interpretação. Classifica cada sentença em OBRIGATÓRIA (verbo de leitura +
- * precedência incondicional → soma no custo) ou ON-DEMAND (ponteiro, condicional,
- * "sob demanda" → lista, não soma). Item de lista sem verbo herda o modo do
- * heading ou da linha-guia que abriu a lista — é assim que a casa escreve:
- * o "obrigatória" está no título da seção, não em cada item.
+ * WHAT THIS IS: a heuristic over PT-BR text (with a bit of EN), not
+ * interpretation. It classifies each sentence as MANDATORY (reading verb +
+ * unconditional precedence → adds to the cost) or ON-DEMAND (pointer, conditional,
+ * "sob demanda" → listed, not added). A list item without a verb inherits the mode of the
+ * heading or of the guide line that opened the list — that is how the house writes:
+ * the "mandatory" is in the section title, not in each item.
  *
- * O QUE ISTO NÃO PEGA (limites declarados aqui, não descobertos em produção):
- *  - não interpreta. Ordem sem verbo reconhecido ("o manifesto rege tudo",
- *    "nada acontece sem o protocolo") passa batido;
- *  - só segue arquivo de documentação (.md/.mdx/.markdown/.txt/.rst). Ref a código
- *    ou config (`package.json`, `plans.ts`) não entra: ler fonte é o agente
- *    trabalhando, não escopo carregado — mas é custo real que esta conta não mostra;
- *  - diretório e glob que não casa nada entram como "não medido", nunca somados:
- *    medir pasta inteira transformaria ponteiro vago em número inventado;
- *  - ref pra fora do repo (`~/.claude/...`, `/Users/...`) é listada e não somada —
- *    aquilo é orçamento global (§Camadas 1-3); cobrar aqui contaria duas vezes;
- *  - a herança de escopo é por heading, sem aninhamento: um `###` dentro de uma
- *    seção obrigatória reinicia o escopo;
- *  - mede o que o escopo MANDA ler, não o que o agente de fato leu. É teto de
- *    instrução, não telemetria.
+ * WHAT THIS DOES NOT CATCH (limits declared here, not discovered in production):
+ *  - it does not interpret. An order without a recognized verb ("o manifesto rege tudo",
+ *    "nada acontece sem o protocolo") slips through;
+ *  - it only follows documentation files (.md/.mdx/.markdown/.txt/.rst). A ref to code
+ *    or config (`package.json`, `plans.ts`) does not count: reading source is the agent
+ *    working, not loaded scope — but it is a real cost that this count does not show;
+ *  - a directory and a glob that matches nothing go in as "não medido", never added:
+ *    measuring a whole folder would turn a vague pointer into an invented number;
+ *  - a ref to outside the repo (`~/.claude/...`, `/Users/...`) is listed and not added —
+ *    that is global budget (§Layers 1-3); charging it here would count twice;
+ *  - scope inheritance is by heading, without nesting: a `###` inside a mandatory
+ *    section restarts the scope;
+ *  - it measures what the scope ORDERS to read, not what the agent actually read. It is an
+ *    instruction ceiling, not telemetry.
  * ──────────────────────────────────────────────────────────────────────────── */
 
-/** Gatilhos de leitura obrigatória, colhidos de CLAUDE.md/AGENTS.md reais da casa. */
+/** Mandatory reading triggers, harvested from real house CLAUDE.md/AGENTS.md files. */
 const CADEIA_GATILHOS = [
-  /ordem de leitura/, // caso real: "## Ordem de leitura obrigatória"
+  /ordem de leitura/, // real case: "## Ordem de leitura obrigatória"
   /leitura obrigatoria/,
-  /\ble(ia|r) antes\b/, // caso real, AGENTS.md: "## Leia antes de agir"
+  /\ble(ia|r) antes\b/, // real case, AGENTS.md: "## Leia antes de agir"
   /antes de (qualquer (acao|coisa|edit|tarefa|passo)|agir|planejar|comecar|iniciar|responder)/,
   /\b(leia|ler|leitura|consulte|consultar|abra|abrir|siga|seguir|carregue|carregar|estude|estudar)\b[^.]*\bantes\b/,
   /\bantes\b[^.]*\b(leia|ler|consulte|consultar|abra|abrir|siga|seguir|carregue|carregar)\b/,
@@ -299,12 +299,12 @@ const CADEIA_GATILHOS = [
 ];
 
 /**
- * Vetos: derrubam o gatilho na mesma sentença. Duas famílias, as duas reais:
- *  - ON-DEMAND — o Contrato QUER que o detalhe seja apontado, não colado. Ponteiro
- *    não é custo de sessão ("Detalhe + scripts em `docs/ai/FERRAMENTA.md`").
- *  - CONDICIONAL — leitura presa a um assunto, não à sessão. Um repo real manda
- *    "ler `node_modules/next/dist/docs/` antes de mexer em routing": quem não mexe
- *    em routing não paga. Cobrar isso sempre seria inflar o orçamento por medo.
+ * Vetoes: they knock the trigger down in the same sentence. Two families, both real:
+ *  - ON-DEMAND — the Contract WANTS the detail to be pointed to, not pasted. A pointer
+ *    is not a session cost ("Detalhe + scripts em `docs/ai/FERRAMENTA.md`").
+ *  - CONDITIONAL — reading tied to a subject, not to the session. A real repo orders
+ *    "read `node_modules/next/dist/docs/` before touching routing": whoever does not touch
+ *    routing does not pay. Charging that always would inflate the budget out of fear.
  */
 const CADEIA_VETOS = [
   /sob demanda/,
@@ -327,7 +327,7 @@ const CADEIA_VETOS = [
   /\bpara (t2|t3)\b/,
 ];
 
-/** Headings que são, por contrato, consulta on-demand — nunca abrem escopo obrigatório. */
+/** Headings that are, by contract, an on-demand lookup — they never open a mandatory scope. */
 const CADEIA_HEADING_ONDEMAND =
   /^(ponteiros?|refs?|referencias?|links?|ver tambem|veja tambem|see also|leitura opcional|apendice)/;
 
@@ -347,7 +347,7 @@ function subdiretorios(dir, acc = []) {
   return acc;
 }
 
-/** glob mínimo: `*` dentro de um segmento, `**` recursivo. Sem dep, sem fs.glob (Node 22+). */
+/** minimal glob: `*` inside a segment, `**` recursive. No dep, no fs.glob (Node 22+). */
 function expandeGlob(base, padrao) {
   let atual = [base];
   for (const parte of padrao.split('/')) {
@@ -383,7 +383,7 @@ function expandeGlob(base, padrao) {
   });
 }
 
-/** separa a linha em sentenças: `.`/`!`/`?` e o separador `·` que a casa usa em listas inline */
+/** splits the line into sentences: `.`/`!`/`?` and the `·` separator that the house uses in inline lists */
 function sentencas(linha) {
   return linha
     .split(/(?<=[.!?])\s+|\s+·\s+/)
@@ -391,7 +391,7 @@ function sentencas(linha) {
     .filter(Boolean);
 }
 
-/** candidatos a caminho numa sentença: crase, link markdown, @import e caminho nu com extensão de doc */
+/** path candidates in a sentence: backtick, markdown link, @import and bare path with a doc extension */
 function refsBrutas(s) {
   const out = new Set();
   for (const m of s.matchAll(/`([^`\n]+)`/g)) out.add(m[1]);
@@ -403,7 +403,7 @@ function refsBrutas(s) {
   return [...out];
 }
 
-/** normaliza o candidato e descarta o que é comando, URL ou prosa. `null` = não é caminho. */
+/** normalizes the candidate and discards what is a command, URL or prose. `null` = not a path. */
 function refUtil(bruto) {
   const r = bruto
     .trim()
@@ -418,9 +418,9 @@ function refUtil(bruto) {
 }
 
 /**
- * Varre um arquivo e devolve as refs com o modo de leitura de cada uma.
- * O escopo vem, nesta ordem: veto/gatilho na própria sentença → escopo da lista
- * aberta por uma linha-guia terminada em `:` → escopo do heading corrente.
+ * Scans a file and returns the refs with the reading mode of each one.
+ * The scope comes, in this order: veto/trigger in the sentence itself → scope of the list
+ * opened by a guide line ending in `:` → scope of the current heading.
  */
 function analisaArquivo(raw) {
   const achados = [];
@@ -428,11 +428,11 @@ function analisaArquivo(raw) {
   let escopoLista = null;
   let dentroDeFence = false;
   for (const [i, linha] of raw.split('\n').entries()) {
-    // Bloco de código é ILUSTRAÇÃO, não instrução: um repo que mostra, dentro de
-    // um fence, como OUTRO repo escreve a ordem de leitura não tem cadeia nenhuma
-    // — e sem isto o check reprovava esse repo. Blockquote entra pela mesma razão
-    // (citação de escopo alheio). Falso positivo aqui faz o operador desligar o
-    // check, que é o pior desfecho possível.
+    // A code block is ILLUSTRATION, not instruction: a repo that shows, inside
+    // a fence, how ANOTHER repo writes the reading order has no chain at all
+    // — and without this the check failed that repo. Blockquote goes in for the same reason
+    // (quote of a scope that is not its own). A false positive here makes the operator turn the
+    // check off, which is the worst possible outcome.
     if (/^\s*(?:```|~~~)/.test(linha)) {
       dentroDeFence = !dentroDeFence;
       continue;
@@ -449,9 +449,9 @@ function analisaArquivo(raw) {
             ? 'obrigatoria'
             : 'ondemand';
       escopoLista = null;
-      // heading pode carregar a própria ref ("## Leia `docs/X.md` antes de agir").
-      // Só quando ele próprio é obrigatório: senão o título do arquivo
-      // ("# CLAUDE.md — Projeto") entraria como ponteiro pra si mesmo.
+      // a heading can carry its own ref ("## Leia `docs/X.md` antes de agir").
+      // Only when it is itself mandatory: otherwise the file title
+      // ("# CLAUDE.md — Projeto") would come in as a pointer to itself.
       if (escopoSecao === 'obrigatoria') {
         for (const bruto of refsBrutas(heading[1])) {
           const u = refUtil(bruto);
@@ -468,7 +468,7 @@ function analisaArquivo(raw) {
       const vetada = CADEIA_VETOS.some((re) => re.test(n));
       const gatilho = !vetada && CADEIA_GATILHOS.some((re) => re.test(n));
       const modo = vetada ? 'ondemand' : gatilho ? 'obrigatoria' : (escopoLista ?? escopoSecao);
-      // linha-guia: "Required order for non-trivial tasks:" abre escopo pra lista abaixo
+      // guide line: "Required order for non-trivial tasks:" opens a scope for the list below
       if (gatilho && /:$/.test(s.trim())) escopoLista = 'obrigatoria';
       for (const bruto of refsBrutas(s)) {
         const u = refUtil(bruto);
@@ -480,8 +480,8 @@ function analisaArquivo(raw) {
 }
 
 /**
- * Segue a cadeia a partir dos arquivos já carregados (CLAUDE.md + @imports).
- * BFS com `vistos` (ciclo A→B→A converge) e teto de profundidade.
+ * Follows the chain from the already loaded files (CLAUDE.md + @imports).
+ * BFS with `vistos` (cycle A→B→A converges) and a depth ceiling.
  */
 function cadeiaDeLeitura(raizes) {
   const vistos = new Set(raizes.map((a) => resolve(a.path)));
@@ -504,24 +504,24 @@ function cadeiaDeLeitura(raizes) {
     const achados = analisaArquivo(no.raw);
     const origemNome = basename(no.abs);
     if (no.prof >= CADEIA_PROFUNDIDADE_MAX && achados.some((a) => a.modo === 'obrigatoria')) {
-      // para aqui e diz ONDE parou: cadeia funda demais é sintoma, continuar
-      // descendo em silêncio devolveria um número que ninguém consegue conferir,
-      // e um aviso sem o nome do arquivo não diz ao operador onde cortar.
+      // stops here and says WHERE it stopped: a chain that is too deep is a symptom, going on
+      // descending in silence would return a number nobody can check,
+      // and a warning without the file name does not tell the operator where to cut.
       profundidadeEstourada.push(relativo(no.abs));
       continue;
     }
     for (const a of achados) {
       if (a.modo !== 'obrigatoria') {
-        // ponteiro reconhecido e deliberadamente NÃO cobrado — o Contrato quer o
-        // detalhe apontado (R5). Registrado só quando é doc de verdade, pra o
-        // relatório mostrar o que ficou de fora sem virar lista de crase solta.
+        // pointer recognized and deliberately NOT charged — the Contract wants the
+        // detail pointed to (R5). Recorded only when it is a real doc, so the
+        // report shows what was left out without becoming a list of loose backticks.
         if (!a.foraDoRepo && !a.ref.includes('*')) {
           const alvo = resolveRef(no.abs, a.ref);
-          // `vistos` já contém as raízes (CLAUDE.md + os @imports que ele puxa).
-          // Sem esta guarda o relatório listava um arquivo em "apontados e NÃO
-          // cobrados" ao mesmo tempo que o contava em "escopo carregado" — o
-          // repo real (`@AGENTS.md` na linha 1) exibia as duas coisas na
-          // mesma tela. Relatório que se contradiz é bug, não cosmético.
+          // `vistos` already contains the roots (CLAUDE.md + the @imports it pulls in).
+          // Without this guard the report listed a file under "apontados e NÃO
+          // cobrados" at the same time as it counted it under "escopo carregado" — the
+          // real repo (`@AGENTS.md` on line 1) showed both things on the
+          // same screen. A report that contradicts itself is a bug, not cosmetic.
           if (vistos.has(alvo)) continue;
           if (existsSync(alvo) && statSync(alvo).isFile() && CADEIA_EXT.test(alvo)) {
             const rel = relativo(alvo);
@@ -536,10 +536,10 @@ function cadeiaDeLeitura(raizes) {
         naoMedidos.push({ ref: a.ref, via: origemNome, motivo: 'fora do repo (orçamento global)' });
         continue;
       }
-      // Glob é família, não arquivo: `docs/prompts/frentes/*` é "o source exigido
-      // pela frente da vez", um por tarefa, não os 15. Somar a família inteira
-      // inventava número (o caso real saltava de ~9k pra 677k tokens na primeira
-      // rodada desta regra). Expande, mostra o tamanho da exposição, não soma.
+      // A glob is a family, not a file: `docs/prompts/frentes/*` is "the source required
+      // by the front of the day", one per task, not all 15. Adding the whole family
+      // invented a number (the real case jumped from ~9k to 677k tokens in the first
+      // round of this rule). It expands, shows the size of the exposure, does not add.
       if (a.ref.includes('*')) {
         const casados = expandeGlob(repo, a.ref).filter((p) => CADEIA_EXT.test(p));
         if (!casados.length) {
@@ -556,8 +556,8 @@ function cadeiaDeLeitura(raizes) {
       }
       for (const alvo of [resolveRef(no.abs, a.ref)]) {
         if (!existsSync(alvo)) {
-          // só cobra o que se anuncia como documento: ref sem extensão pode ser
-          // pasta, comando ou prosa, e acusar tudo viraria ruído que desliga o check.
+          // it only charges what announces itself as a document: a ref without an extension can be a
+          // folder, a command or prose, and accusing everything would become noise that turns the check off.
           if (CADEIA_EXT.test(alvo)) inexistentes.push({ ref: a.ref, via: origemNome, linha: a.linha });
           continue;
         }
@@ -565,8 +565,8 @@ function cadeiaDeLeitura(raizes) {
           naoMedidos.push({ ref: a.ref, via: origemNome, motivo: 'diretório — custo não medido' });
           continue;
         }
-        if (!CADEIA_EXT.test(alvo)) continue; // código/config: fora desta conta (ver limites)
-        if (vistos.has(alvo)) continue; // ciclo ou repetição: paga uma vez
+        if (!CADEIA_EXT.test(alvo)) continue; // code/config: outside this count (see limits)
+        if (vistos.has(alvo)) continue; // cycle or repetition: pays once
         vistos.add(alvo);
         let raw;
         try {
@@ -582,7 +582,7 @@ function cadeiaDeLeitura(raizes) {
     }
   }
   const bytes = somados.reduce((s, a) => s + a.bytes, 0);
-  // a mesma ref citada duas vezes no mesmo arquivo é um achado, não dois
+  // the same ref cited twice in the same file is one finding, not two
   const unico = (lista, chave) => {
     const visto = new Set();
     return lista.filter((x) => !visto.has(chave(x)) && visto.add(chave(x)));
@@ -610,29 +610,29 @@ function checaPathsMortos(arquivos) {
   }
 }
 
-/** `AAAA-MM` de hoje — o log de roteamento rotaciona por nome de arquivo */
+/** today `AAAA-MM` — the routing log rotates by file name */
 function mesCorrente(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
 /**
- * Log de roteamento, ou null quando o hook ainda não grava (fail-open).
+ * Routing log, or null when the hook does not write yet (fail-open).
  *
- * Duas fontes, nesta ordem:
- *  1. `docs/ai/metrics/roteamento.jsonl` — **canônica**, versionada, sem rotação por mês.
- *     É o endereço que o orçamento vN (ORÇ-3) nomeia, e o que o gate desta auditoria lê.
- *  2. `state/roteamento-<AAAA-MM>.jsonl` — a rotativa que `M-i3` ligou. Fica porque o
- *     mecanismo (i) depende de M18, que é PARCIAL: enquanto o hook grava ali, apagar a
- *     leitura cegaria a regra sem ninguém notar.
- * `AUC_ROTEAMENTO_DIR` continua ganhando das duas (é como os testes apontam o log).
+ * Two sources, in this order:
+ *  1. `docs/ai/metrics/roteamento.jsonl` — **canonical**, versioned, no rotation by month.
+ *     It is the address that budget vN (ORÇ-3) names, and the one the gate of this audit reads.
+ *  2. `state/roteamento-<AAAA-MM>.jsonl` — the rotating one that `M-i3` turned on. It stays because the
+ *     mechanism (i) depends on M18, which is PARTIAL: while the hook writes there, deleting the
+ *     reading would blind the rule without anyone noticing.
+ * `AUC_ROTEAMENTO_DIR` still wins over both (it is how the tests point at the log).
  */
 function logRoteamento(mes) {
   const nome = `roteamento-${mes}.jsonl`;
   const brain = join(dirname(new URL(import.meta.url).pathname), '..');
   const dirEnv = process.env.AUC_ROTEAMENTO_DIR;
-  // Quando a env está setada ela é AUTORITATIVA: só olha ali. Sem isso o teste de
-  // "arquivo ausente" dependeria de o disco da máquina não ter o log canônico — e
-  // passaria hoje e falharia no dia em que o hook começasse a gravar.
+  // When the env is set it is AUTHORITATIVE: it only looks there. Without that the "absent
+  // file" test would depend on the machine disk not having the canonical log — and
+  // it would pass today and fail on the day the hook started writing.
   const candidatos = dirEnv
     ? [join(dirEnv, 'roteamento.jsonl'), join(dirEnv, nome)]
     : [
@@ -642,7 +642,7 @@ function logRoteamento(mes) {
   return candidatos.find((c) => existsSync(c)) ?? null;
 }
 
-/** MECANICA | EXECUCAO | JULGAMENTO, ou null — aceita acento e caixa livres */
+/** MECANICA | EXECUCAO | JULGAMENTO, or null — accepts free accent and case */
 function natureza(v) {
   if (typeof v !== 'string') return null;
   const s = norm(v);
@@ -652,7 +652,7 @@ function natureza(v) {
   return null;
 }
 
-/** arquivo de frontmatter do agent, ou null quando o tipo não tem onde declarar `tools:` */
+/** frontmatter file of the agent, or null when the type has nowhere to declare `tools:` */
 function arquivoDeAgent(nome) {
   if (typeof nome !== 'string' || !/^[A-Za-z0-9._-]+$/.test(nome)) return null;
   const candidatos = [
@@ -668,7 +668,7 @@ function declaraTools(path) {
   try {
     raw = readFileSync(path, 'utf8');
   } catch {
-    return true; // arquivo ilegível não vira acusação: gate não acusa o que não leu
+    return true; // an unreadable file does not become an accusation: the gate does not accuse what it did not read
   }
   if (!raw.startsWith('---')) return false;
   const fim = raw.indexOf('\n---', 3);
@@ -676,16 +676,16 @@ function declaraTools(path) {
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
- * R5-orcamento-vN — o orçamento aprovado, publicado com instrumento e versão.
+ * R5-orcamento-vN — the approved budget, published with instrument and version.
  * ──────────────────────────────────────────────────────────────────────────── */
 
 /**
- * Versão do Claude Code instalada nesta máquina.
- * Fonte: `~/.claude/.last-update-result.json`, campo `version_to` — que é o registro do
- * próprio updater. NÃO lemos `~/.claude.json`: aquele arquivo carrega `mcpServers` com
- * segredo em claro, e o item 3 do escopo desta rodada o põe fora de alcance; o
- * `lastReleaseNotesSeen` que ele traz também não é a versão instalada, é a última nota
- * lida. Máquina sem o arquivo devolve `null` e o check segue sem citar versão.
+ * Claude Code version installed on this machine.
+ * Source: `~/.claude/.last-update-result.json`, field `version_to` — which is the record of the
+ * updater itself. We do NOT read `~/.claude.json`: that file carries `mcpServers` with
+ * a secret in the clear, and item 3 of the scope of this round puts it out of reach; the
+ * `lastReleaseNotesSeen` that it brings is also not the installed version, it is the last note
+ * read. A machine without the file returns `null` and the check goes on without citing a version.
  */
 function versaoInstalada() {
   const p = join(process.env.HOME ?? '', '.claude', VERSAO_ARQUIVO);
@@ -699,21 +699,21 @@ function versaoInstalada() {
 }
 
 /**
- * cenário de startup do repo, pelo lugar dele na frota. A raiz da frota vem da env
- * `AUC_FROTA_DIR` (ex.: `~/dev/minha-org`); sem ela, ou com o repo fora dela → null
+ * startup scenario of the repo, by its place in the fleet. The fleet root comes from the env
+ * `AUC_FROTA_DIR` (e.g. `~/dev/minha-org`); without it, or with the repo outside it → null
  */
 function cenarioDoRepo() {
   const base = process.env.AUC_FROTA_DIR ? resolve(process.env.AUC_FROTA_DIR) : null;
   if (!base || !repo.startsWith(`${base}/`)) return null;
   const rel = repo.slice(base.length + 1);
-  // `platform/governanca` antes de `platform/` genérico: a lista já está nessa ordem
+  // `platform/governanca` before generic `platform/`: the list is already in that order
   return ORC1_CENARIOS.find((c) => rel === c.prefixo || rel.startsWith(c.prefixo)) ?? null;
 }
 
 /**
- * Lê a `description:` do frontmatter de um agent, inclusive em bloco YAML (`>-`, `|`),
- * que é como metade dos agents da casa escreve. Sem isso o `oracle` media 2 B.
- * Devolve string vazia quando não há frontmatter ou não há campo.
+ * Reads the `description:` of the frontmatter of an agent, including in a YAML block (`>-`, `|`),
+ * which is how half of the house agents write it. Without this the `oracle` measured 2 B.
+ * Returns an empty string when there is no frontmatter or no field.
  */
 function descricaoDeAgent(raw) {
   if (!raw.startsWith('---')) return '';
@@ -727,13 +727,13 @@ function descricaoDeAgent(raw) {
   const corpo = [];
   for (const l of linhas.slice(i + 1)) {
     if (l.trim() === '') continue;
-    if (!/^\s/.test(l)) break; // voltou à coluna 0: acabou o bloco
+    if (!/^\s/.test(l)) break; // back to column 0: the block is over
     corpo.push(l.trim());
   }
   return corpo.join(' ');
 }
 
-/** descriptions visíveis nesta sessão: índice global + `<repo>/.claude/agents` */
+/** descriptions visible in this session: global index + `<repo>/.claude/agents` */
 function descricoesDeAgents() {
   const out = [];
   const fontes = [
@@ -758,27 +758,27 @@ function descricoesDeAgents() {
 }
 
 /**
- * ORÇ-1 e ORÇ-4. A assimetria entre os dois é deliberada e vem da mesma doutrina que já
- * governa a cadeia de leitura (§D9, "ref pra fora do repo é orçamento global"):
- *  - ORÇ-1 é **só publicado**. Este script não mede `/context`; cobrar startup aqui seria
- *    inventar número, e a própria aprovação do bloco D manda WARN, não FAIL.
- *  - ORÇ-4 **só cobra o que é do repo**. Description de agent global custa igual em todo
- *    repo da frota: reprovar `clients/x` por um arquivo de `~/.claude/agents` mudaria o
- *    veredito de repo de cliente por causa de config global — é o item 4 do escopo
- *    desta rodada. Global vira WARN, sempre.
+ * ORÇ-1 and ORÇ-4. The asymmetry between the two is deliberate and comes from the same doctrine that
+ * already governs the reading chain (§D9, "a ref to outside the repo is global budget"):
+ *  - ORÇ-1 is **only published**. This script does not measure `/context`; charging startup here would be
+ *    inventing a number, and the approval of block D itself orders WARN, not FAIL.
+ *  - ORÇ-4 **only charges what belongs to the repo**. A global agent description costs the same in every
+ *    repo of the fleet: failing `clients/x` over a file in `~/.claude/agents` would change the
+ *    verdict of a client repo because of global config — it is item 4 of the scope
+ *    of this round. Global becomes WARN, always.
  *
- * ⚠ `rev-12`: o ramo local também era FAIL por padrão, e isso reprovava repo da frota no
- * mesmo dia em que a regra nasceu. Pior, `<repo>/.claude/agents/` aceita **symlink** para
- * `~/.claude/agents/` (é o bug de walker que `V-escopo` consertou), logo uma mudança
- * global podia reprovar um repo de `clients/` por um arquivo que não é dele. A regra passa
- * a publicar **WARN por padrão** nos dois escopos; `--roteamento-estrito` é que reprova o
- * ramo local — mesmo interruptor de R9, mesma doutrina: gate novo não nasce vermelho na
- * frota inteira.
+ * ⚠ `rev-12`: the local branch was also FAIL by default, and that failed a fleet repo on the
+ * same day the rule was born. Worse, `<repo>/.claude/agents/` accepts a **symlink** to
+ * `~/.claude/agents/` (it is the walker bug that `V-escopo` fixed), so a global change
+ * could fail a `clients/` repo over a file that is not its own. The rule now
+ * publishes **WARN by default** in both scopes; `--roteamento-estrito` is what fails the
+ * local branch — same switch as R9, same doctrine: a new gate is not born red across the
+ * whole fleet.
  */
 function checaOrcamentoVN() {
   const v = versaoInstalada();
-  // C1 é "fora de repo" — nenhum repo é C1, e rotular `labs/` ou `assets` de C1 seria
-  // publicar o número errado. Repo sem cenário sai sem linha de ORÇ-1, de propósito.
+  // C1 is "fora de repo" — no repo is C1, and labeling `labs/` or `assets` as C1 would be
+  // publishing the wrong number. A repo without a scenario comes out without an ORÇ-1 line, on purpose.
   const alvoCen = cenarioDoRepo();
   info.push(
     `orçamento vN (calibrado em CC ${VERSAO_CALIBRACAO})${v ? ` · instalado ${v.versao} (${v.fonte})` : ' · versão instalada não legível nesta máquina'}`,
@@ -826,18 +826,18 @@ function checaOrcamentoVN() {
 }
 
 /**
- * R9-roteamento — vereditos de i.4 sobre o log do mês.
- * Todo veredito passa por `veredito()`, que é `warn` enquanto R9_WARN_ONLY estiver ligado.
- * A ausência do arquivo é sempre aviso, nunca problema, independentemente desse flag.
+ * R9-roteamento — verdicts of i.4 over the log of the month.
+ * Every verdict goes through `veredito()`, which is `warn` while R9_WARN_ONLY is on.
+ * The absence of the file is always a warning, never a problem, regardless of that flag.
  */
 function checaRoteamento() {
   const mes = mesCorrente();
   const arquivo = logRoteamento(mes);
   if (!arquivo) {
-    // **NÃO MEDIDO — não é falha.** O mecanismo (i) depende de M18, que segue PARCIAL
-    // (o payload de `SubagentStart`/`SubagentStop` não traz modelo nem tokens; a
-    // correlação é externa). Estourar o check por ausência do arquivo deixaria os 18
-    // repos da frota vermelhos no dia 1 por um arquivo que ninguém escreveu ainda.
+    // **NÃO MEDIDO — not a failure.** Mechanism (i) depends on M18, which remains PARTIAL
+    // (the `SubagentStart`/`SubagentStop` payload carries neither model nor tokens; the
+    // correlation is external). Blowing up the check over the absence of the file would leave the 18
+    // repos of the fleet red on day 1 over a file nobody has written yet.
     warn(
       'R9-roteamento',
       `KPI 3 NÃO MEDIDO — sem \`docs/ai/metrics/roteamento.jsonl\` nem \`state/roteamento-${mes}.jsonl\`; telemetria não instalada (M18 PARCIAL). Fail-open por desenho: a regra não inventa KPI sobre log que não existe`,
@@ -849,7 +849,7 @@ function checaRoteamento() {
   try {
     bruto = readFileSync(arquivo, 'utf8');
   } catch (e) {
-    // o gate roda em todo repo da casa: log ilegível vira aviso, nunca exceção
+    // the gate runs on every house repo: an unreadable log becomes a warning, never an exception
     warn('R9-roteamento', `roteamento-${mes}.jsonl existe e não pôde ser lido (${e.code ?? 'erro'}) — nenhum veredito emitido`);
     return;
   }
@@ -860,11 +860,11 @@ function checaRoteamento() {
     const s = l.trim();
     if (!s) continue;
     try {
-      // `JSON.parse` só garante SINTAXE. `null`, `[]` e `3` são JSON válido e passavam
-      // pelo `try` inteiros, estourando adiante em `l.natureza_estrutural` — e o arquivo
-      // lido é o log CANÔNICO da frota (`docs/ai/metrics/roteamento.jsonl`): uma linha
-      // ruim escrita pelo hook derrubava o `escopo:check` de TODO repo da casa. Só
-      // objeto entra no denominador; o resto é linha inválida, como a que não parseia.
+      // `JSON.parse` only guarantees SYNTAX. `null`, `[]` and `3` are valid JSON and went through
+      // the `try` whole, blowing up later at `l.natureza_estrutural` — and the file
+      // read is the CANONICAL log of the fleet (`docs/ai/metrics/roteamento.jsonl`): one bad
+      // line written by the hook brought down the `escopo:check` of EVERY house repo. Only an
+      // object goes into the denominator; the rest is an invalid line, like one that does not parse.
       const v = JSON.parse(s);
       if (v && typeof v === 'object' && !Array.isArray(v)) linhas.push(v);
       else invalidas += 1;
@@ -881,9 +881,9 @@ function checaRoteamento() {
   }
 
   const n = linhas.length;
-  // WARN-only continua sendo o padrão de M-i3; `--roteamento-estrito` é o que faz a
-  // regra REPROVAR. Quem roda o portão da auditoria passa a flag; a varredura da frota
-  // não passa, e por isso um KPI global não pinta 18 repos de vermelho.
+  // WARN-only remains the default of M-i3; `--roteamento-estrito` is what makes the
+  // rule FAIL. Whoever runs the audit gate passes the flag; the fleet sweep
+  // does not, and that is why a global KPI does not paint 18 repos red.
   const modoEstrito = roteamentoEstrito || !R9_WARN_ONLY;
   const veredito = modoEstrito ? fail : warn;
   const pct = (x, base) => `${((x / base) * 100).toFixed(1)}%`;
@@ -891,16 +891,16 @@ function checaRoteamento() {
     `roteamento: ${n} execução(ões) em ${relativo(arquivo)}${modoEstrito ? ' — R9 ESTRITO (reprova)' : ' — R9 em WARN-only (a telemetria ainda não é obrigatória; --roteamento-estrito reprova)'}`,
   );
 
-  // KPI 3 — MECÂNICA em TOPO ≤ 5% das execuções do mês.
+  // KPI 3 — MECHANICAL in TOP <= 5% of the executions of the month.
   //
-  // Duas réguas, e P-1 (decisão do operador) ainda não disse qual é a contratual:
-  //  - V1 **estrutural** — `natureza_estrutural`, derivada por regra R0–R7 sobre os blocos
-  //    `tool_use` do transcript. É computável sem o chamador cooperar, e é a que o
-  //    orçamento vN chama de "variante nomeada".
-  //  - V0 **declarada** — `natureza_declarada`, o marcador `NATUREZA:` da 1ª mensagem.
-  //    Depende de o chamador declarar, e a cobertura entra no relato.
-  // A regra publica o KPI sob a régua que a LINHA oferece, dizendo qual usou — nunca
-  // mistura as duas num denominador só, e nunca inventa PASS por ausência.
+  // Two rulers, and P-1 (operator decision) has not yet said which is the contractual one:
+  //  - V1 **structural** — `natureza_estrutural`, derived by rule R0–R7 over the `tool_use`
+  //    blocks of the transcript. It is computable without the caller cooperating, and it is the one the
+  //    budget vN calls the "variante nomeada".
+  //  - V0 **declared** — `natureza_declarada`, the `NATUREZA:` marker of the 1st message.
+  //    It depends on the caller declaring, and the coverage goes into the report.
+  // The rule publishes the KPI under the ruler that the LINE offers, saying which one it used — it never
+  // mixes the two in a single denominator, and it never invents a PASS by absence.
   for (const [chave, rotulo] of [
     ['natureza_estrutural', 'V1 estrutural'],
     ['natureza_declarada', 'V0 declarada'],
@@ -927,8 +927,8 @@ function checaRoteamento() {
     );
   }
 
-  // Divergência declarada × estrutural — é o achado, não o erro. O limiar é decisão do
-  // operador (P-1), então a regra publica a taxa com o n em vez de inventar um corte.
+  // Declared × structural divergence — it is the finding, not the error. The threshold is a decision
+  // of the operator (P-1), so the rule publishes the rate with the n instead of inventing a cutoff.
   const comAsDuas = linhas.filter((l) => natureza(l.natureza_declarada) && natureza(l.natureza_estrutural));
   const divergentes = comAsDuas.filter((l) => natureza(l.natureza_declarada) !== natureza(l.natureza_estrutural));
   if (divergentes.length) {
@@ -938,7 +938,7 @@ function checaRoteamento() {
     );
   }
 
-  // `tier: INDETERMINADO` — baseline 3,4% (28/816 transcripts sem `message.model`).
+  // `tier: INDETERMINADO` — baseline 3.4% (28/816 transcripts without `message.model`).
   const indeterminados = linhas.filter((l) => l.tier === 'INDETERMINADO').length;
   if (indeterminados / n > R9_TIER_INDETERMINADO_BASE) {
     warn(
@@ -947,7 +947,7 @@ function checaRoteamento() {
     );
   }
 
-  // `fonte: indisponivel` — outra falha, e mais grave: a telemetria está cega.
+  // `fonte: indisponivel` — another failure, and a more serious one: the telemetry is blind.
   const cegas = linhas.filter((l) => l.fonte === 'indisponivel').length;
   if (cegas / n > R9_FONTE_INDISPONIVEL_TETO) {
     veredito(
@@ -956,7 +956,7 @@ function checaRoteamento() {
     );
   }
 
-  // Retorno por `agent_type` — contrato de g.4 ("≤ 20 linhas ou grave em <arquivo>").
+  // Return per `agent_type` — contract of g.4 ("≤ 20 lines or write to <arquivo>").
   const porTipo = new Map();
   for (const l of linhas) {
     const t = typeof l.agente === 'string' && l.agente ? l.agente : '(sem agent_type)';
@@ -976,11 +976,11 @@ function checaRoteamento() {
     }
   }
 
-  // ORÇ-2 — custo por tarefa-tipo, teto POR EXECUTOR. Substitui, para os 5 tipos
-  // orçados, a régua única de 823 tok acima: aquela é contrato de formato de retorno
-  // (20 linhas); esta é orçamento medido, e um `workflow-subagent` legitimamente devolve
-  // 8.700. Regra de `S-ORÇ-2`: 0 execução acima do total, com n ≥ 3 no tipo; tipo com
-  // n < 3 fica SEM validação e sai no relato, nunca como PASS silencioso.
+  // ORÇ-2 — cost per task type, ceiling PER EXECUTOR. Replaces, for the 5 budgeted
+  // types, the single ruler of 823 tok above: that one is a return format contract
+  // (20 lines); this one is a measured budget, and a `workflow-subagent` legitimately returns
+  // 8,700. Rule of `S-ORÇ-2`: 0 executions above the total, with n ≥ 3 in the type; a type with
+  // n < 3 stays WITHOUT validation and goes out in the report, never as a silent PASS.
   for (const [tipo, orc] of Object.entries(ORC2_POR_EXECUTOR)) {
     const execs = porTipo.get(tipo);
     if (!execs) continue;
@@ -1008,9 +1008,9 @@ function checaRoteamento() {
     }
   }
 
-  // `tools:` no frontmatter — escopado aos tipos que TÊM arquivo. Os tipos sem arquivo
-  // saem num WARN separado, com o n: FAIL que nenhum trabalho em frontmatter resolve
-  // treina o operador a ignorar o escopo:check inteiro.
+  // `tools:` in the frontmatter — scoped to the types that HAVE a file. The types without a file
+  // come out in a separate WARN, with the n: a FAIL that no frontmatter work resolves
+  // trains the operator to ignore the whole escopo:check.
   const semArquivo = [];
   for (const [tipo, execs] of [...porTipo].sort((a, b) => b[1].length - a[1].length)) {
     const path = arquivoDeAgent(tipo);
@@ -1043,7 +1043,7 @@ function main() {
   const claudeMd = join(repo, 'CLAUDE.md');
   const agentsMd = join(repo, 'AGENTS.md');
 
-  // R2/R7 — existe CLAUDE.md?
+  // R2/R7 — does a CLAUDE.md exist?
   if (!existsSync(claudeMd)) {
     fail('R2-sem-escopo', 'CLAUDE.md não existe — o Claude Code não carrega AGENTS.md, o repo roda sem escopo local');
   }
@@ -1052,14 +1052,14 @@ function main() {
   const tok = tokens(bytes);
   info.push(`escopo carregado: ${bytes}B ≈ ${tok} tokens (${arquivos.map((a) => basename(a.path)).join(' + ') || '—'})`);
 
-  // R5 — orçamento do arquivo
+  // R5 — budget of the file
   if (tok > TETO_LOCAL) fail('R5-orcamento', `escopo local ${tok} tokens > teto ${TETO_LOCAL}`);
   else if (tok > ALVO_LOCAL) {
     const msg = `escopo local ${tok} tokens > alvo ${ALVO_LOCAL} (teto ${TETO_LOCAL})`;
     alvoEstrito ? fail('R5-orcamento', msg) : warn('R5-orcamento', msg);
   }
 
-  // R5-cadeia (D9) — orçamento do que o escopo MANDA ler antes de agir
+  // R5-cadeia (D9) — budget of what the scope ORDERS to be read before acting
   const cadeia = cadeiaDeLeitura(arquivos);
   const tokCadeia = tokens(cadeia.bytes);
   const tokReal = tok + tokCadeia;
@@ -1111,12 +1111,12 @@ function main() {
 
   const texto = arquivos.map((a) => a.raw).join('\n');
 
-  // R7 — rodapé de versão
+  // R7 — version footer
   if (existsSync(claudeMd) && !texto.includes(CONTRATO)) {
     fail('R7-rodape', `falta o rodapé \`${CONTRATO}\` no CLAUDE.md`);
   }
 
-  // Template — seções obrigatórias
+  // Template — mandatory sections
   if (existsSync(claudeMd)) {
     const headings = [...texto.matchAll(/^#{2,3}\s+(.+)$/gm)].map((m) => norm(m[1]));
     for (const s of SECOES) {
@@ -1126,14 +1126,14 @@ function main() {
     }
   }
 
-  // R4 — paths mortos
+  // R4 — dead paths
   checaPathsMortos(arquivos);
 
-  // R8 — fonte única: AGENTS.md ponteiro (ou importado pelo CLAUDE.md)
+  // R8 — single source: AGENTS.md pointer (or imported by the CLAUDE.md)
   if (existsSync(agentsMd)) {
-    // Blocos auto-gerenciados não são escopo humano: o `next dev` reescreve o
-    // `nextjs-agent-rules` a cada run, então cobrá-lo do orçamento do ponteiro
-    // exigiria brigar com o framework toda sessão. Contam zero.
+    // Self-managed blocks are not human scope: `next dev` rewrites the
+    // `nextjs-agent-rules` on every run, so charging it to the pointer budget
+    // would require fighting the framework every session. They count zero.
     const aBytes = Buffer.byteLength(
       readFileSync(agentsMd, 'utf8').replace(
         /<!-- BEGIN:nextjs-agent-rules -->[\s\S]*?<!-- END:nextjs-agent-rules -->/g,
@@ -1152,7 +1152,7 @@ function main() {
     warn('R8-fonte-unica', 'sem AGENTS.md — agents que não leem CLAUDE.md (ex. Codex) ficam sem escopo');
   }
 
-  // R6 — MCP ⊆ aprovados
+  // R6 — MCP ⊆ approved
   const mcpPath = join(repo, '.mcp.json');
   if (existsSync(mcpPath)) {
     const aprovados = mcpAprovados();
@@ -1167,12 +1167,12 @@ function main() {
     if (servers.length) info.push(`.mcp.json: ${servers.join(', ')}`);
   }
 
-  // tooling morto
+  // dead tooling
   for (const t of TOOLING_MORTO) {
     if (existsSync(join(repo, t))) fail('tooling-morto', `${t} presente — ferramenta fora de uso ainda instruindo agente`);
   }
 
-  // custo de listagem local (.claude/agents + commands + skills)
+  // local listing cost (.claude/agents + commands + skills)
   const dotClaude = join(repo, '.claude');
   if (existsSync(dotClaude)) {
     let listagem = 0;
@@ -1180,9 +1180,9 @@ function main() {
     for (const sub of ['agents', 'commands', 'skills']) {
       const d = join(dotClaude, sub);
       if (!existsSync(d)) continue;
-      // walker proprio: `readdirSync(recursive)` so existe a partir do 18.17 e
-      // `e.parentPath` e mais novo ainda — com `engines: >=18` isso degradava em
-      // silencio pra listagem nao-recursiva, subestimando o custo sem avisar.
+      // own walker: `readdirSync(recursive)` only exists from 18.17 on and
+      // `e.parentPath` is newer still — with `engines: >=18` this degraded in
+      // silence to a non-recursive listing, underestimating the cost without warning.
       const arqs = mdRecursivo(d);
       if (!arqs.length) continue;
       conta.push(`${sub}: ${arqs.length}`);
@@ -1199,10 +1199,10 @@ function main() {
     }
   }
 
-  // R5-orcamento-vN — o orçamento aprovado, publicado com instrumento e versão
+  // R5-orcamento-vN — the approved budget, published with instrument and version
   checaOrcamentoVN();
 
-  // R9 — roteamento de subagent (WARN-only; sem log do mês, fail-open e exit 0)
+  // R9 — subagent routing (WARN-only; without the log of the month, fail-open and exit 0)
   checaRoteamento();
 
   const ok = problemas.length === 0;
@@ -1252,11 +1252,11 @@ function main() {
   process.exit(ok ? 0 : 1);
 }
 
-// Mesma rede que `scripts/posupdate-gate.mjs` já tem: erro inesperado sai legível e com
-// exit code PRÓPRIO. Sem isto, uma exceção virava stack trace com exit 1 — o mesmo código
-// de "regra reprovou" —, sem JSON de saída, e quem automatiza o gate lia "repo fora do
-// contrato" onde o certo é "o gate não rodou". Portão que crasha é pior que portão que
-// reprova. `process.exit()` dentro de `main()` não passa por aqui: encerra na hora.
+// Same net that `scripts/posupdate-gate.mjs` already has: an unexpected error comes out readable and with
+// its OWN exit code. Without this, an exception became a stack trace with exit 1 — the same code
+// as "rule failed" —, with no output JSON, and whoever automates the gate read "repo outside the
+// contract" where the right reading is "the gate did not run". A gate that crashes is worse than a gate that
+// fails. `process.exit()` inside `main()` does not pass through here: it ends right away.
 try {
   main();
 } catch (e) {

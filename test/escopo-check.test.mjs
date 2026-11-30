@@ -1,22 +1,22 @@
 /**
- * Regressão do `scripts/escopo-check.mjs` — cadeia de leitura obrigatória (D9).
+ * Regression test for `scripts/escopo-check.mjs` — mandatory reading chain (D9).
  *
- * O defeito que motivou: o orçamento media o TAMANHO do CLAUDE.md e não enxergava
- * a CADEIA DE LEITURA. Um repo real tinha o menor CLAUDE.md da casa (1.513B ≈ 688
- * tokens) e custava ≈8.9k tokens por sessão medidos por este check (~8.3k pelo
- * /context), porque o próprio arquivo abria com
- * "## Ordem de leitura obrigatória" e mandava ler outros 8. Passava no check
- * pagando 12× o medido.
+ * The defect that motivated it: the budget measured the SIZE of CLAUDE.md and did not see
+ * the READING CHAIN. A real repo had the smallest CLAUDE.md of the house (1.513B ≈ 688
+ * tokens) and cost ≈8.9k tokens per session as measured by this check (~8.3k by
+ * /context), because the file itself opened with
+ * "## Ordem de leitura obrigatória" and ordered reading 8 others. It passed the check
+ * while paying 12× the measured amount.
  *
- * Duas classes de bug que estes testes seguram:
- *  - CEGUEIRA: cadeia direta, transitiva, ciclo e path inexistente não vistos.
- *  - FALSO POSITIVO: ponteiro on-demand (`docs/` apontado, que é o que o Contrato
- *    QUER), leitura condicional ("antes de mexer em routing") e glob de seleção
- *    por tarefa cobrados como custo fixo. Check que reprova repo legítimo é
- *    desligado pelo operador, e aí não checa nada.
+ * Two classes of bug that these tests hold:
+ *  - BLINDNESS: direct chain, transitive chain, cycle and nonexistent path not seen.
+ *  - FALSE POSITIVE: on-demand pointer (`docs/` pointed to, which is what the Contract
+ *    WANTS), conditional reading ("antes de mexer em routing") and task-selection glob
+ *    charged as fixed cost. A check that fails a legitimate repo is turned off by the
+ *    operator, and then it checks nothing.
  *
- * Roda o processo real, como o `npm run escopo:check` o chama, contra fixture em
- * diretório temporário.
+ * Runs the real process, as `npm run escopo:check` calls it, against a fixture in a
+ * temporary directory.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -33,7 +33,7 @@ after(() => {
   for (const d of temporarios) rmSync(d, { recursive: true, force: true });
 });
 
-/** corpo mínimo que satisfaz template + rodapé, pra só a regra sob teste falar */
+/** minimal body that satisfies template + footer, so only the rule under test speaks */
 function claudeMd(extra = '') {
   return [
     '# CLAUDE.md — fixture',
@@ -68,7 +68,7 @@ function claudeMd(extra = '') {
   ].join('\n');
 }
 
-/** cria um repo temporário; `arquivos` é { 'caminho/relativo': conteúdo } */
+/** creates a temporary repo; `arquivos` is { 'relative/path': content } */
 function repoFixture(arquivos) {
   const dir = mkdtempSync(join(tmpdir(), 'escopo-check-'));
   temporarios.push(dir);
@@ -119,7 +119,7 @@ describe('escopo:check — cadeia detectada', () => {
     assert.deepEqual(caminhos(r).sort(), ['docs/LEIS.md', 'docs/PROTOCOLO.md']);
     assert.equal(r.tokensCadeia, Math.round(2200 / 2.2) + Math.round(1100 / 2.2));
     assert.equal(r.tokensReais, r.tokens + r.tokensCadeia);
-    // o relatório mostra as duas linhas separadas, com o peso de cada arquivo
+    // the report shows the two lines separately, with the weight of each file
     assert.ok(r.info.some((i) => i.includes('cadeia de leitura obrigatória')));
     assert.ok(r.info.some((i) => i.includes('docs/LEIS.md') && i.includes('1000 tok')));
   });
@@ -225,7 +225,7 @@ describe('escopo:check — o que NÃO pode entrar na soma', () => {
     assert.equal(r.exit, 0);
     assert.equal(r.tokensCadeia, 0);
     assert.deepEqual(r.cadeia, []);
-    // reconhecidos e explicitamente não cobrados
+    // recognized and explicitly not charged
     assert.deepEqual(
       r.cadeiaOndemand.map((o) => o.path).sort(),
       ['docs/ARQUITETURA.md', 'docs/EXTRA.md', 'docs/FERRAMENTA.md'],
@@ -248,8 +248,8 @@ describe('escopo:check — o que NÃO pode entrar na soma', () => {
   });
 
   it('mas frase explícita cobra mesmo dentro de Ponteiros (o texto vence a seção)', () => {
-    // Ponteiro que manda ler antes de agir deixou de ser ponteiro. A heurística
-    // segue o que está escrito, não o título da seção.
+    // A pointer that orders reading before acting is no longer a pointer. The heuristic
+    // follows what is written, not the section title.
     const dir = repoFixture({
       'CLAUDE.md': claudeMd().replace('`README.md`.', 'Leia `docs/PESADO.md` antes de agir.'),
       'docs/PESADO.md': 'x'.repeat(20000),
@@ -318,8 +318,8 @@ describe('escopo:check — o que NÃO pode entrar na soma', () => {
 
 describe('escopo:check — orçamento da cadeia', () => {
   it('CLAUDE.md pequeno e caro (caso real) reprova pelo custo real', () => {
-    // 1.5KB de escopo declarado — folgadíssimo no teto local de 2.5k tokens —
-    // mandando ler 16KB de doc: ~7.9k tokens de custo real por sessão.
+    // 1.5KB of declared scope — very comfortable under the local ceiling of 2.5k tokens —
+    // ordering reading of 16KB of docs: ~7.9k tokens of real cost per session.
     const dir = repoFixture({
       'CLAUDE.md': claudeMd(
         [
@@ -342,7 +342,7 @@ describe('escopo:check — orçamento da cadeia', () => {
     const cadeia = r.problemas.filter((p) => p.regra === 'R5-cadeia');
     assert.equal(cadeia.length, 1);
     assert.ok(/custo real da sessão/.test(cadeia[0].msg));
-    // e o orçamento do arquivo sozinho continua limpo: é a cadeia que reprova
+    // and the file budget alone stays clean: it is the chain that fails
     assert.equal(regras(r).includes('R5-orcamento'), false);
   });
 
@@ -371,10 +371,10 @@ describe('escopo:check — orçamento da cadeia', () => {
 
 describe('escopo:check — regressões do review lv7', () => {
   it('bloco de código é ilustração, não instrução', () => {
-    // Repo que MOSTRA, dentro de um fence, como outro repo escreve a cadeia não
-    // tem cadeia nenhuma. Antes do fix isto reprovava com R5-cadeia (8.371 tokens
-    // de custo inventado) num repo conforme — o falso positivo que faz o operador
-    // desligar o check.
+    // A repo that SHOWS, inside a fence, how another repo writes the chain has
+    // no chain at all. Before the fix this failed with R5-cadeia (8,371 tokens
+    // of invented cost) on a compliant repo — the false positive that makes the operator
+    // turn the check off.
     const dir = repoFixture({
       'CLAUDE.md': claudeMd(
         '\nOutro repo da casa escreve assim, e aqui NÃO fazemos:\n\n' +
@@ -408,9 +408,9 @@ describe('escopo:check — regressões do review lv7', () => {
   });
 
   it('arquivo já carregado por @import não é listado como "não cobrado"', () => {
-    // Um repo real (`@AGENTS.md` na linha 1) aparecia ao mesmo tempo em
-    // "escopo carregado" e em "apontados e NÃO cobrados" — relatório se
-    // contradizendo na mesma tela.
+    // A real repo (`@AGENTS.md` on line 1) appeared at the same time in
+    // "escopo carregado" and in "apontados e NÃO cobrados" — a report
+    // contradicting itself on the same screen.
     const dir = repoFixture({
       'CLAUDE.md': `@AGENTS.md\n\n${claudeMd()}`,
       'AGENTS.md': 'agents'.repeat(200),
@@ -433,21 +433,21 @@ describe('escopo:check — regressões do review lv7', () => {
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
- * Orçamento vN — Fase 6 da auditoria de contexto (2026-09-11).
+ * Budget vN — Phase 6 of the context audit (2026-09-11).
  *
- * Três coisas que estes testes seguram, nesta ordem de importância:
- *  1. AUSÊNCIA DE TELEMETRIA NÃO REPROVA. O mecanismo (i) depende de M18, que é
- *     PARCIAL. Se a regra de roteamento estourar por falta do arquivo, os 18 repos da
- *     frota ficam vermelhos no dia 1 — e um gate vermelho por construção é um gate
- *     desligado.
- *  2. O TETO DE 5% REPROVA DE VERDADE quando `--roteamento-estrito` está ligado, e
- *     passa quando o KPI cabe. Regra que só avisa não é regra.
- *  3. ORÇ-4 separa índice GLOBAL de `.claude/agents` do repo: reprovar `clients/x` por
- *     causa de um arquivo de `~/.claude/agents` é mudar veredito de repo de cliente por
- *     config global (item 4 do escopo da Fase 7).
+ * Three things that these tests hold, in this order of importance:
+ *  1. ABSENCE OF TELEMETRY DOES NOT FAIL. Mechanism (i) depends on M18, which is
+ *     PARTIAL. If the routing rule blew up for lack of the file, the 18 repos of the
+ *     fleet would be red on day 1 — and a gate that is red by construction is a gate
+ *     turned off.
+ *  2. THE 5% CEILING REALLY FAILS when `--roteamento-estrito` is on, and
+ *     passes when the KPI fits. A rule that only warns is not a rule.
+ *  3. ORÇ-4 separates the GLOBAL index from the repo `.claude/agents`: failing `clients/x` because
+ *     of a file in `~/.claude/agents` is changing the verdict of a client repo by
+ *     global config (item 4 of the scope of Phase 7).
  * ──────────────────────────────────────────────────────────────────────────── */
 
-/** roda o check com o log de roteamento apontado por env (autoritativa) */
+/** runs the check with the routing log pointed to by env (authoritative) */
 function rodaComLog(dir, linhas, ...flags) {
   const logDir = mkdtempSync(join(tmpdir(), 'roteamento-'));
   temporarios.push(logDir);
@@ -462,7 +462,7 @@ function rodaComLog(dir, linhas, ...flags) {
   return { ...JSON.parse(r.stdout), exit: r.status };
 }
 
-/** n execuções de um tipo, com natureza estrutural e tier explícitos */
+/** n executions of a type, with explicit structural nature and tier */
 function execs(n, extra) {
   return Array.from({ length: n }, () => ({ agente: 'Explore', ...extra }));
 }
@@ -472,7 +472,7 @@ describe('escopo:check — orçamento vN: versão e cenário', () => {
     const dir = repoFixture({ 'CLAUDE.md': claudeMd() });
     const r = roda(dir);
     assert.equal(r.orcamentoVN.versaoCalibracao, '2.1.268');
-    // fixture em tmpdir não é da frota: cenário nulo, e a linha de ORÇ-1 não sai
+    // a fixture in tmpdir is not in the fleet: null scenario, and the ORÇ-1 line does not come out
     assert.equal(r.orcamentoVN.cenario, null);
     assert.equal(r.orcamentoVN.orc1.length, 5, 'os 5 cenários do orçamento');
     assert.equal(r.orcamentoVN.orc4.tetoDuro, 2550);
@@ -480,7 +480,7 @@ describe('escopo:check — orçamento vN: versão e cenário', () => {
   });
 
   it('com AUC_FROTA_DIR apontando a raiz da frota, o cenário sai pelo lugar do repo', () => {
-    // a raiz da frota não é caminho fixo no script: vem da env, e sem ela o cenário é nulo (teste acima)
+    // the fleet root is not a fixed path in the script: it comes from the env, without it the scenario is null (test above)
     const frota = repoFixture({ 'clients/acme/CLAUDE.md': claudeMd() });
     const r = spawnSync(process.execPath, [CHECK, join(frota, 'clients/acme'), '--json'], {
       encoding: 'utf8',
@@ -494,9 +494,9 @@ describe('escopo:check — orçamento vN: versão e cenário', () => {
 });
 
 describe('escopo:check — ORÇ-4: descriptions de subagent', () => {
-  // rev-12: o ramo local era FAIL por padrão e reprovava repo da frota no dia em que a
-  // regra nasceu — e `<repo>/.claude/agents/` aceita symlink para o índice global, logo
-  // mudança global podia reprovar repo de cliente. WARN por padrão, FAIL só no estrito.
+  // rev-12: the local branch was FAIL by default and failed a fleet repo on the day the
+  // rule was born — and `<repo>/.claude/agents/` accepts a symlink to the global index, so
+  // a global change could fail a client repo. WARN by default, FAIL only in strict.
   it('description local acima do sub-teto AVISA por padrão, e nomeia o agent', () => {
     const dir = repoFixture({
       'CLAUDE.md': claudeMd(),
@@ -519,8 +519,8 @@ describe('escopo:check — ORÇ-4: descriptions de subagent', () => {
   });
 
   it('description GLOBAL acima do sub-teto nunca reprova, nem no estrito', () => {
-    // o índice global custa igual em todo repo da frota: reprovar `clients/x` por um
-    // arquivo de `~/.claude/agents` é mudar veredito de repo de cliente por config global
+    // the global index costs the same in every repo of the fleet: failing `clients/x` because of a
+    // file in `~/.claude/agents` is changing the verdict of a client repo by global config
     const dir = repoFixture({ 'CLAUDE.md': claudeMd() });
     const r = rodaComLog(dir, null, '--roteamento-estrito');
     assert.ok(!r.problemas.some((p) => p.regra === 'R5-orcamento-vN' && /índice global/.test(p.msg)));
@@ -537,13 +537,13 @@ describe('escopo:check — ORÇ-4: descriptions de subagent', () => {
   });
 
   it('lê bloco YAML (`>-`), que é como metade dos agents da casa escreve', () => {
-    // sem isto o `oracle` media 2 B de description e passava por qualquer teto
+    // without this the `oracle` measured 2 B of description and passed any ceiling
     const dir = repoFixture({
       'CLAUDE.md': claudeMd(),
       '.claude/agents/bloco.md': `---\nname: bloco\ndescription: >-\n  ${'palavra '.repeat(60)}\ntools: Bash\n---\n\ncorpo\n`,
     });
-    // no estrito, porque depois de rev-12 o ramo local é WARN por padrão — o que este
-    // teste guarda é a MEDIÇÃO da description, não a severidade
+    // in strict, because after rev-12 the local branch is WARN by default — what this
+    // test holds is the MEASUREMENT of the description, not the severity
     const r = rodaComLog(dir, null, '--roteamento-estrito');
     assert.equal(r.exit, 1);
     assert.ok(r.problemas.some((p) => /bloco/.test(p.msg)));
@@ -564,7 +564,7 @@ describe('escopo:check — ORÇ-3: regra de roteamento', () => {
     const linhas = [
       ...execs(6, { natureza_estrutural: 'MECANICA', tier: 'TOPO' }),
       ...execs(14, { natureza_estrutural: 'JULGAMENTO', tier: 'TOPO' }),
-    ]; // 6/20 = 30,0%, a ordem de grandeza dos 29,2% medidos em 30 d
+    ]; // 6/20 = 30.0%, the order of magnitude of the 29.2% measured over 30 d
     const r = rodaComLog(dir, linhas, '--roteamento-estrito');
     assert.equal(r.exit, 1);
     assert.ok(r.problemas.some((p) => p.regra === 'R9-roteamento' && /KPI 3.*30\.0%/.test(p.msg)));
@@ -587,7 +587,7 @@ describe('escopo:check — ORÇ-3: regra de roteamento', () => {
     const linhas = [
       ...execs(1, { natureza_estrutural: 'MECANICA', tier: 'TOPO' }),
       ...execs(99, { natureza_estrutural: 'MECANICA', tier: 'BASE' }),
-    ]; // 1/100 = 1,0%
+    ]; // 1/100 = 1.0%
     const r = rodaComLog(dir, linhas, '--roteamento-estrito');
     assert.equal(r.exit, 0);
     assert.ok(r.info.some((i) => /dentro do teto/.test(i)));
@@ -602,7 +602,7 @@ describe('escopo:check — ORÇ-3: regra de roteamento', () => {
 
 describe('escopo:check — ORÇ-2: custo por tarefa-tipo', () => {
   it('`workflow-subagent` devolvendo 8.000 tok não é achado: o teto do tipo é 8.700', () => {
-    // a régua única de 823 tok (contrato de formato, 20 linhas) acusaria as 10
+    // the single ruler of 823 tok (format contract, 20 lines) would flag the 10
     const dir = repoFixture({ 'CLAUDE.md': claudeMd() });
     const linhas = Array.from({ length: 10 }, () => ({ agente: 'workflow-subagent', ret_tok: 8000 }));
     const r = rodaComLog(dir, linhas, '--roteamento-estrito');
@@ -628,8 +628,8 @@ describe('escopo:check — ORÇ-2: custo por tarefa-tipo', () => {
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
- * Ramos de R9 e do orçamento vN que o review lv7 achou descobertos — todos de
- * primeira classe: são os alarmes que dizem que a MEDIÇÃO está quebrada, não o repo.
+ * Branches of R9 and of the budget vN that the lv7 review found uncovered — all of
+ * first class: they are the alarms that say the MEASUREMENT is broken, not the repo.
  * ──────────────────────────────────────────────────────────────────────────── */
 describe('escopo:check — R9: a telemetria acusando a si mesma', () => {
   it('`fonte: indisponivel` acima de 5% é o alarme mais grave — reprova no estrito', () => {
@@ -637,7 +637,7 @@ describe('escopo:check — R9: a telemetria acusando a si mesma', () => {
     const linhas = [
       ...execs(2, { fonte: 'indisponivel', tier: 'BASE' }),
       ...execs(8, { fonte: 'transcript', tier: 'BASE' }),
-    ]; // 2/10 = 20% contra teto de 5%
+    ]; // 2/10 = 20% against a ceiling of 5%
     const r = rodaComLog(dir, linhas, '--roteamento-estrito');
     assert.equal(r.exit, 1);
     assert.ok(
@@ -709,9 +709,9 @@ describe('escopo:check — R9: `tools:` declarado no frontmatter', () => {
 });
 
 describe('escopo:check — orçamento vN: versão instalada ≠ versão de calibração', () => {
-  // HOME falso: os números de ORÇ-1 dependem da versão do Claude Code, e ler a versão
-  // REAL da máquina faria o teste passar hoje e falhar no dia do próximo update.
-  // `repoFixture` é só um `mkdtemp` com arquivos dentro — serve de HOME de fixture.
+  // fake HOME: the ORÇ-1 numbers depend on the Claude Code version, and reading the
+  // REAL version of the machine would make the test pass today and fail on the day of the next update.
+  // `repoFixture` is just a `mkdtemp` with files inside — it serves as the fixture HOME.
   function rodaComHome(dir, home, ...flags) {
     const logDir = mkdtempSync(join(tmpdir(), 'roteamento-'));
     temporarios.push(logDir);
@@ -753,16 +753,16 @@ describe('escopo:check — orçamento vN: versão instalada ≠ versão de calib
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
- * Robustez do portão — rev-lv7 (CRÍTICO).
+ * Gate robustness — rev-lv7 (CRITICAL).
  *
- * `docs/ai/metrics/roteamento.jsonl` é log CANÔNICO e COMPARTILHADO da frota: é lido
- * pelo `escopo:check` de todo repo da casa. `JSON.parse` só garante sintaxe, e `null`,
- * `[]` e `3` são JSON válido — passavam pelo `try` e estouravam adiante em
- * `l.natureza_estrutural`. Uma linha ruim escrita pelo hook derrubava o gate em 18
- * repos, com stack trace, sem JSON de saída e com exit 1 (o mesmo de "regra reprovou").
+ * `docs/ai/metrics/roteamento.jsonl` is the CANONICAL and SHARED log of the fleet: it is read
+ * by the `escopo:check` of every repo of the house. `JSON.parse` only guarantees syntax, and `null`,
+ * `[]` and `3` are valid JSON — they passed the `try` and blew up further on in
+ * `l.natureza_estrutural`. One bad line written by the hook took the gate down in 18
+ * repos, with a stack trace, no output JSON and exit 1 (the same as "rule failed").
  * ──────────────────────────────────────────────────────────────────────────── */
 
-/** roda o check com linhas CRUAS no log — o que o `JSON.stringify` do helper acima não alcança */
+/** runs the check with RAW lines in the log — what the `JSON.stringify` of the helper above does not reach */
 function rodaComLogBruto(dir, texto, ...flags) {
   const logDir = mkdtempSync(join(tmpdir(), 'roteamento-bruto-'));
   temporarios.push(logDir);
@@ -789,7 +789,7 @@ describe('escopo:check — linha de roteamento fora de forma não derruba o port
       [...j.avisos, ...j.problemas].some((a) => a.regra === 'R9-roteamento' && /^1 linha\(s\)/.test(a.msg)),
       'a linha fora de forma tem que ser CONTADA, não descartada em silêncio',
     );
-    // a execução boa continua no denominador: 1/1 MECÂNICA em TOPO > teto, e no estrito reprova
+    // the good execution stays in the denominator: 1/1 MECÂNICA in TOPO > ceiling, and in strict it fails
     assert.equal(r.exit, 1);
     assert.ok(j.problemas.some((p) => /KPI 3.*100\.0%.*\(1\/1\)/.test(p.msg)));
   });
@@ -806,13 +806,13 @@ describe('escopo:check — linha de roteamento fora de forma não derruba o port
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
- * Walker de `.claude/agents` — rev-lv7 (MÉDIO).
+ * Walker of `.claude/agents` — rev-lv7 (MEDIUM).
  *
- * O walker tem duas políticas DIFERENTES de propósito, e nenhuma das duas tinha teste:
- *  - symlink de ARQUIVO É seguido (3 dos 9 agents da casa são symlink para
- *    outro repo; `e.isFile()` é falso neles e o índice perdia um terço);
- *  - symlink de DIRETÓRIO NÃO é seguido (senão abre ciclo — e quem o segurava era o
- *    `ELOOP` do SO caindo num `catch` genérico — e varre árvore fora do escopo).
+ * The walker has two DIFFERENT policies on purpose, and neither of them had a test:
+ *  - a FILE symlink IS followed (3 of the 9 agents of the house are a symlink to
+ *    another repo; `e.isFile()` is false for them and the index lost a third);
+ *  - a DIRECTORY symlink is NOT followed (otherwise it opens a cycle — and what held it was the
+ *    OS `ELOOP` falling into a generic `catch` — and scans a tree outside the scope).
  * ──────────────────────────────────────────────────────────────────────────── */
 describe('escopo:check — walker de agents e symlink', () => {
   it('agent que é symlink de ARQUIVO entra no índice e é medido', () => {
@@ -836,8 +836,8 @@ describe('escopo:check — walker de agents e symlink', () => {
       'fora/pesado.md': `---\nname: pesado\ndescription: ${'x'.repeat(400)}\ntools: Bash\n---\n\ncorpo\n`,
       '.claude/agents/ok.md': `---\nname: ok\ndescription: ${'x'.repeat(100)}\ntools: Bash\n---\n\ncorpo\n`,
     });
-    symlinkSync(join(dir, 'fora'), join(dir, '.claude/agents/atalho')); // aponta pra fora da árvore
-    symlinkSync(join(dir, '.claude/agents'), join(dir, '.claude/agents/ciclo')); // ciclo puro
+    symlinkSync(join(dir, 'fora'), join(dir, '.claude/agents/atalho')); // points outside the tree
+    symlinkSync(join(dir, '.claude/agents'), join(dir, '.claude/agents/ciclo')); // pure cycle
     const r = rodaComLog(dir, null, '--roteamento-estrito');
     assert.equal(r.exit, 0, 'ciclo de symlink não pode derrubar nem reprovar o portão');
     assert.ok(
@@ -849,8 +849,8 @@ describe('escopo:check — walker de agents e symlink', () => {
 
 describe('escopo:check — erro inesperado sai legível, não como stack trace', () => {
   it('falha interna sai com exit 2 (≠ 1 de regra reprovada) e mensagem de uma linha', () => {
-    // CLAUDE.md como DIRETÓRIO: `existsSync` passa e o `readFileSync` de `escopoCarregado`
-    // estoura EISDIR. É o gatilho determinístico mais barato para provar a rede do topo.
+    // CLAUDE.md as a DIRECTORY: `existsSync` passes and the `readFileSync` of `escopoCarregado`
+    // blows up with EISDIR. It is the cheapest deterministic trigger to prove the top-level safety net.
     const dir = mkdtempSync(join(tmpdir(), 'escopo-check-eisdir-'));
     temporarios.push(dir);
     mkdirSync(join(dir, 'CLAUDE.md'), { recursive: true });

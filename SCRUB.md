@@ -14,8 +14,8 @@ The author's name was removed from the copied code. It appears, by decision, onl
 ## Third-party origin kept
 
 The base sandbox profile in `hooks/lint-typecheck.mjs` derives from `@anthropic-ai/sandbox-runtime` 0.0.78
-(Apache License 2.0). The attribution comment in that file was kept as it was in the source, and `NOTICE`
-repeats it.
+(Apache License 2.0). The attribution comment in that file keeps the package name, the version, the copyright
+holder and the license. Its prose was translated to English with the other comments. `NOTICE` repeats it.
 
 ## Renamed identifiers
 
@@ -68,6 +68,22 @@ Small, and on purpose. Everything else behaves as in the source.
 5. `hooks/pr-gate.sh` and `hooks/fs-guard.mjs`: deny messages cite `git-workflow.md`.
 6. `hooks/pr-gate.sh`: the seal folder is `/tmp/auc-review-ok.d`.
 
+## Comments translated to English
+
+Done after the scrub, on 2026-11-30. The tables above describe the scrub as it was done on the Portuguese
+text. The replacement words they quote now appear in English inside comments.
+
+- Scope: comments and docstrings of the 4 hooks, the validator and the 5 test files. 2,616 comment lines:
+  2,531 changed, 85 were already English or hold only code.
+- Not translated, because code or tests depend on them: deny messages, program output, test names,
+  identifiers and the section names of the contract. Text between backticks and quoted literals inside
+  comments also stayed as they were.
+- Not translated, because they are documents and not comments: `docs/`, `agents/`, `CLAUDE.md`.
+- Only comment text changed. Checked by script against the previous commit: outside comment text the 10
+  files are byte-identical; the syntax tree of the 8 JavaScript files is equal; the syntax tree of the
+  Python program inside `hooks/pr-gate.sh` is equal, docstrings aside; the test suite gives the same result
+  (604 of 604).
+
 ## Left out, and why
 
 | What | Why |
@@ -79,10 +95,10 @@ Small, and on purpose. Everything else behaves as in the source.
 
 ## Left in: decide before publishing
 
-- Code comments, deny messages and test names are in Portuguese.
+- Deny messages, program output, test names and identifiers are in Portuguese. Code comments are in English.
 - The word `lv7` (name of the review gate) appears in messages and comments.
 - Internal audit labels and dates remain in comments (examples: `HS-04`, `EC003`, `M18`, `rev-12`, `D9`,
-  "rodada 17"). They point to documents that are not shipped.
+  "round 17"). They point to documents that are not shipped.
 - One short commit hash of the private repository remains in a test comment
   (`test/hooks/pr-gate.test.mjs`).
 - The budget numbers in `scripts/escopo-check.mjs` are measurements of one fleet.

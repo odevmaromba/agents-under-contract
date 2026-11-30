@@ -1,13 +1,13 @@
 /**
- * Regressão do hook `hooks/fs-guard.mjs` (PreToolUse).
+ * Regression test of the `hooks/fs-guard.mjs` hook (PreToolUse).
  *
- * O hook é a última barreira antes de `rm -rf`, force push em main e escrita
- * em `.env`. Testar o comportamento REAL (processo + stdin JSON + stdout JSON),
- * não a lógica reimplementada: o contrato com o Claude Code é o processo.
+ * The hook is the last barrier before `rm -rf`, force push on main and a write
+ * to `.env`. Test the REAL behavior (process + stdin JSON + stdout JSON),
+ * not reimplemented logic: the contract with Claude Code is the process.
  *
- * Casos de bypass vieram de revisão adversarial (2026-08-18): `/bin/rm`, `\rm`,
- * `rm -rf /*` (glob na raiz), `git -C <path> push --force` e `git push origin
- * +main` (refspec com `+` é force sem flag nenhuma).
+ * Bypass cases came from adversarial review (2026-08-18): `/bin/rm`, `\rm`,
+ * `rm -rf /*` (glob at the root), `git -C <path> push --force` and `git push origin
+ * +main` (a refspec with `+` is a force with no flag at all).
  */
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
@@ -21,7 +21,7 @@ const HOOK = resolve(dirname(fileURLToPath(import.meta.url)), '../../hooks/fs-gu
 const HOME = homedir();
 const DEV = join(HOME, 'dev');
 
-/** Roda o hook e devolve a decisão (`allow` quando ele fica em silêncio). */
+/** Runs the hook and returns the decision (`allow` when it stays silent). */
 function run(payload) {
   const out = execFileSync(process.execPath, [HOOK], {
     input: JSON.stringify(payload),
@@ -62,8 +62,8 @@ describe('fs-guard — rm recursivo', () => {
   });
 
   it('bloqueia glob na raiz do filesystem (regressão: probe virava cwd)', () => {
-    // Antes do fix, `p.slice(0, lastIndexOf('/', globAt))` devolvia '' pra `/*`,
-    // `resolve('')` virava o cwd e, com o agente dentro de ~/dev, isso PASSAVA.
+    // Before the fix, `p.slice(0, lastIndexOf('/', globAt))` returned '' for `/*`,
+    // `resolve('')` became the cwd and, with the agent inside ~/dev, that PASSED.
     for (const cmd of ['rm -rf /*', 'rm -rf /*.log', 'rm -rf /?bin']) {
       assert.equal(bash(cmd).decision, 'deny', cmd);
     }
@@ -90,8 +90,8 @@ describe('fs-guard — rm recursivo', () => {
     assert.equal(bash('echo ok; rm -rf ~/Library').decision, 'deny');
   });
 
-  // Bypasses confirmados rodando o hook na revisão lv7 de 2026-08-18 — todos
-  // devolviam `allow` antes deste bloco existir.
+  // Bypasses confirmed by running the hook in the lv7 review of 2026-08-18 — all
+  // returned `allow` before this block existed.
   it('bloqueia caixa alta do binário (APFS case-insensitive: /bin/RM é /bin/rm)', () => {
     assert.equal(bash('RM -rf ~/Documents').decision, 'deny');
     assert.equal(bash('GIT push --force origin master').decision, 'deny');
@@ -226,7 +226,7 @@ describe('fs-guard — force push em main/master', () => {
   });
 
   it('não confunde -o<valor> (--push-option colado) com -f', () => {
-    assert.equal(bash('git push -ofoo origin main').decision, 'allow'); // push normal: papel do pr-gate
+    assert.equal(bash('git push -ofoo origin main').decision, 'allow'); // normal push: the job of the pr-gate
     assert.equal(bash('git push -fu origin main').decision, 'deny');
   });
 

@@ -24,7 +24,8 @@ do contrato de contexto e os testes. Node ESM sem dependência, bash e python3. 
 - O `pr-gate.sh` é um programa Python dentro de uma string bash entre aspas simples. Nenhuma aspa simples
   pode entrar no corpo do programa.
 - Teste de hook roda o processo real, com JSON no stdin e no stdout.
-- Comentários, mensagens de negação e nomes de teste ficam em português.
+- Comentários de código ficam em inglês. Mensagens de negação, nomes de teste e identificadores ficam em
+  português.
 
 ## Divergências
 
