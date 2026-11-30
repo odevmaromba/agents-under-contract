@@ -271,7 +271,7 @@ function comoShC(resto) {
   // the START belongs to the wrapper: `lean-ctx -c --raw rm -rf ~/x` runs `rm -rf ~/x` (R1). Without knowing
   // whether the wrapper re-quotes the args, both readings go, one per line: `-c bash -c "rm -rf ~/x"` joined raw
   // becomes `bash -c rm -rf ~/x` and re-quoted as `bash -c 'rm -rf ~/x'`.
-  // only a PURE FLAG leaves: with `-\S*` the token ` -x;rm -rf ~/x` counted as a flag and the rm vanished (round 4)
+  // only a PURE FLAG is stripped: with `-\S*` the token ` -x;rm -rf ~/x` was a flag and the rm vanished (round 4)
   const semFlagIni = (prog) => {
     const p = prog.replace(/^\s*(?:-[\w-]*(?:=[\w./-]*)?(?:\s+|$))+/, '');
     return p.trim() ? p : prog;

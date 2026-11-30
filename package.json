@@ -11,6 +11,6 @@
     "escopo:check": "node scripts/escopo-check.mjs"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   }
 }

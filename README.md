@@ -54,7 +54,8 @@ Notes on the table:
 npm test
 ```
 
-Needs Node, `bash`, `python3` and `git`. No dependency to install. Last run: Node 22.15.1 on macOS, 2026-11-30.
+Needs Node 22 or later, `bash`, `python3` and `git`. No dependency to install. Last run: Node 22.15.1, 24.19.0
+and 26.13.1 on macOS, 2026-11-30.
 
 | Suite | Test cases |
 | --- | ---: |
@@ -120,6 +121,7 @@ Two warnings:
 | `sentinel` | The review seal. |
 | `casa` | "House": the defaults that apply to every repository of one organization. |
 | `AUC_` | Prefix of the environment variables. |
+| `HS-04`, `D9`, `EC003`, `M18`, `rev-12`, "round 17" | Labels of internal review findings and audit rounds. They point to records that are not in this repository. |
 
 Code comments are in English. Deny messages, program output, test names, identifiers and the documents in
 `docs/` and `agents/` are in Portuguese.

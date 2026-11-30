@@ -54,8 +54,8 @@ Notas sobre a tabela:
 npm test
 ```
 
-Precisa de Node, `bash`, `python3` e `git`. Nenhuma dependência para instalar. Última rodada: Node 22.15.1 no
-macOS, em 30/11/2026.
+Precisa de Node 22 ou mais novo, `bash`, `python3` e `git`. Nenhuma dependência para instalar. Última rodada:
+Node 22.15.1, 24.19.0 e 26.13.1 no macOS, em 30/11/2026.
 
 | Suíte | Casos de teste |
 | --- | ---: |
@@ -123,6 +123,7 @@ Dois avisos:
 | `sentinel` | O selo da revisão. |
 | `casa` | Os padrões que valem para todos os repositórios de uma organização. |
 | `AUC_` | Prefixo das variáveis de ambiente. |
+| `HS-04`, `D9`, `EC003`, `M18`, `rev-12`, "round 17" | Rótulos de achados de revisão e de rodadas de auditoria internas. Apontam para registros que não estão neste repositório. |
 
 Os comentários de código estão em inglês. Mensagens de negação, saída dos programas, nomes de teste,
 identificadores e os documentos em `docs/` e `agents/` estão em português.

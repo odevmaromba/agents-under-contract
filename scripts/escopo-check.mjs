@@ -76,10 +76,10 @@ const USUARIO = (() => {
 // fork): the log does not exist and the starting KPI 3 is 29.2% in 30 d (170/583) against a ceiling
 // of 5% — it fails by 5.8×.
 const R9_WARN_ONLY = true;
-const R9_KPI3_TETO = 0.05; // MECHANICAL in TOP <= 5% of the executions with a declared nature
+const R9_KPI3_TETO = 0.05; // MECÂNICA em TOPO <= 5% of the executions with a declared nature
 const R9_TIER_INDETERMINADO_BASE = 0.034; // 28/816 transcripts without `message.model` — baseline, not a goal
 const R9_FONTE_INDISPONIVEL_TETO = 0.05; // above that the telemetry is blind
-const R9_RET_TOK_TETO = 823; // 20 return lines times the measured density 2.41 B/tok
+const R9_RET_TOK_TETO = 823; // 20 return lines at the measured density 2.41 B/tok
 const R9_RET_TOK_TETO_DIV4 = 496; // the same ruler by ÷4; goes into the report, not into the decision
 const R9_RET_TOK_FRACAO = 0.5; // verdict only when it goes past half of the executions of the type
 
@@ -261,7 +261,7 @@ function escopoCarregado(claudeMd) {
  * unconditional precedence → adds to the cost) or ON-DEMAND (pointer, conditional,
  * "sob demanda" → listed, not added). A list item without a verb inherits the mode of the
  * heading or of the guide line that opened the list — that is how the house writes:
- * the "mandatory" is in the section title, not in each item.
+ * the "obrigatória" is in the section title, not in each item.
  *
  * WHAT THIS DOES NOT CATCH (limits declared here, not discovered in production):
  *  - it does not interpret. An order without a recognized verb ("o manifesto rege tudo",
@@ -272,7 +272,7 @@ function escopoCarregado(claudeMd) {
  *  - a directory and a glob that matches nothing go in as "não medido", never added:
  *    measuring a whole folder would turn a vague pointer into an invented number;
  *  - a ref to outside the repo (`~/.claude/...`, `/Users/...`) is listed and not added —
- *    that is global budget (§Layers 1-3); charging it here would count twice;
+ *    that is global budget (§Camadas 1-3); charging it here would count twice;
  *  - scope inheritance is by heading, without nesting: a `###` inside a mandatory
  *    section restarts the scope;
  *  - it measures what the scope ORDERS to read, not what the agent actually read. It is an
@@ -303,7 +303,7 @@ const CADEIA_GATILHOS = [
  *  - ON-DEMAND — the Contract WANTS the detail to be pointed to, not pasted. A pointer
  *    is not a session cost ("Detalhe + scripts em `docs/ai/FERRAMENTA.md`").
  *  - CONDITIONAL — reading tied to a subject, not to the session. A real repo orders
- *    "read `node_modules/next/dist/docs/` before touching routing": whoever does not touch
+ *    "ler `node_modules/next/dist/docs/` antes de mexer em routing": whoever does not touch
  *    routing does not pay. Charging that always would inflate the budget out of fear.
  */
 const CADEIA_VETOS = [
@@ -430,7 +430,7 @@ function analisaArquivo(raw) {
   for (const [i, linha] of raw.split('\n').entries()) {
     // A code block is ILLUSTRATION, not instruction: a repo that shows, inside
     // a fence, how ANOTHER repo writes the reading order has no chain at all
-    // — and without this the check failed that repo. Blockquote goes in for the same reason
+    // — and without this the check failed that repo. Blockquote is skipped too, for the same reason
     // (quote of a scope that is not its own). A false positive here makes the operator turn the
     // check off, which is the worst possible outcome.
     if (/^\s*(?:```|~~~)/.test(linha)) {
@@ -891,7 +891,7 @@ function checaRoteamento() {
     `roteamento: ${n} execução(ões) em ${relativo(arquivo)}${modoEstrito ? ' — R9 ESTRITO (reprova)' : ' — R9 em WARN-only (a telemetria ainda não é obrigatória; --roteamento-estrito reprova)'}`,
   );
 
-  // KPI 3 — MECHANICAL in TOP <= 5% of the executions of the month.
+  // KPI 3 — MECÂNICA em TOPO <= 5% of the executions of the month.
   //
   // Two rulers, and P-1 (operator decision) has not yet said which is the contractual one:
   //  - V1 **structural** — `natureza_estrutural`, derived by rule R0–R7 over the `tool_use`
@@ -956,7 +956,7 @@ function checaRoteamento() {
     );
   }
 
-  // Return per `agent_type` — contract of g.4 ("≤ 20 lines or write to <arquivo>").
+  // Return per `agent_type` — contract of g.4 ("≤ 20 lines or write to <file>").
   const porTipo = new Map();
   for (const l of linhas) {
     const t = typeof l.agente === 'string' && l.agente ? l.agente : '(sem agent_type)';

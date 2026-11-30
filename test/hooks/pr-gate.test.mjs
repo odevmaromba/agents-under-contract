@@ -683,7 +683,7 @@ describe('pr-gate — a suíte não toca o sentinel real das sessões vivas (202
     assert.equal(pr(REPO_FEAT), 'deny', 'one-shot: já consumido');
 
     const eventos = readFileSync(log, 'utf8').split('\n').filter(Boolean);
-    // positive control: without it, python3 with -I/-E (audit hook not loaded) would pass blank
+    // positive control: without it, python3 with -I/-E (audit hook not loaded) would pass vacuously
     assert.ok(
       eventos.some((e) => e.startsWith('open\t') && e.includes(SENTINEL_DIR)),
       `audit hook não registrou nenhum open do sentinel (python3 com -I/-E?):\n${eventos.join('\n')}`,
@@ -830,7 +830,7 @@ describe('pr-gate — achados do lv7 do fix do allow antecipado (2026-10-05)', (
 
 describe('pr-gate — gate de PR passando não aprova a linha (opção A, 2026-10-05)', () => {
   // PreToolUse allow approves the WHOLE tool call: whatever the hook does not deny came out
-  // auto-approved together with the PR. Now the gate only consumes the sentinel and stays
+  // auto-approved together with the PR. When it passes, the gate only consumes the sentinel and stays
   // quiet — the normal permission flow decides the line.
   const cru = (payload) =>
     execFileSync('bash', [HOOK], { input: JSON.stringify(payload), encoding: 'utf8' }).trim();
@@ -880,7 +880,7 @@ describe('pr-gate — push direto em main/master', () => {
     assert.equal(r.decision, 'deny');
     // needle of `celulas.mjs` and `julgar.sh` (audit 2026-09-11-contexto-orquestracao)
     assert.ok(r.reason.startsWith("Push direto em 'master' bloqueado"), r.reason);
-    // the body of ~/.claude/rules/git-workflow.md left in wave 2; the detail lives in docs/git-workflow.md
+    // the body of ~/.claude/rules/git-workflow.md was moved out in wave 2; the detail lives in docs/git-workflow.md
     assert.deepEqual([...new Set(readFileSync(HOOK, 'utf8').match(/git-workflow[\w-]*\.md/g))],
       ['git-workflow.md']);
     assert.ok(existsSync(resolve(dirname(HOOK_REAL), '../docs/git-workflow.md')));
@@ -5129,7 +5129,7 @@ describe('pr-gate — EC003 (PR por script de interpretador, `command -v` não r
 
 // --- 2026-10-07: hotfix B2 of the port. The port brought in the glob-sink in _eh_shell_head testing "only wildcard" on the
 // RAW name: `case "$a" in n|[Yy]*)` gave the stage `[Yy]*`, read as `?*` which matches bash, and the gate denied
-// (in db2be62 it passed). And zsh 5.9 reads empty `[!]`/`[^]` as "any char". ---
+// (before the port it passed). And zsh 5.9 reads empty `[!]`/`[^]` as "any char". ---
 describe('pr-gate — hotfix B2 do port (padrão de case não é sink, `[!]`/`[^]` vazios do zsh, subscrito aninhado na cabeça)', () => {
   const REPO_B2_ALIAS = criaRepo('repo-b2-alias', 'master');
   execFileSync('git', ['-C', REPO_B2_ALIAS, 'config', 'alias.p', 'push'], { stdio: 'pipe' });
@@ -5291,8 +5291,8 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
   const FIFO_CFG = ghCfg('gh-fifo', null);
   execFileSync('mkfifo', [join(FIFO_CFG, 'config.yml')]);
   const MESMA = join(BASE, 'gh-mesma-linha');
-  // YAML that gh 2.98 (yaml.v3) reads and registers as an alias (`gh alias list` confirms), and the per-line read
-  // via {} (skeptical verifier, round 2): key with hex/unicode escape and a fully indented document.
+  // YAML that gh 2.98 (yaml.v3) reads and registers as an alias (`gh alias list` confirms), and that the per-line read
+  // saw as {} (skeptical verifier, round 2): key with hex/unicode escape and a fully indented document.
   // The slash goes through fromCharCode: the file must have the literal slash, not the decoded char.
   const BSL = String.fromCharCode(92);
   const PARES = '    pr pc: pr create --fill\n    issue mine: pr create --fill\n';
@@ -5454,7 +5454,7 @@ describe('pr-gate — gh: PR/push sem lv7 (subcomando ambíguo, cobra, aliases, 
   });
 
   it('BYPASS: `$G`/wrapper desconhecido com config.yml ilegível ou GH_CONFIG_DIR/XDG/HOME da linha', () => {
-    // unreadable: any 1st literal word after gh may be an alias (before `or {}` = no alias)
+    // unreadable: any 1st literal word after gh may be an alias (previously `or {}` = no alias)
     nega(['$G pc --fill', '$G pr pc', 'foo gh pc --fill', 'foo gh pr pc', "parallel ::: 'gh pc --fill'"], REPO_FEAT, RUIM);
     nega([`GH_CONFIG_DIR=${ALIAS} foo gh pc --fill`, `export GH_CONFIG_DIR=${ALIAS}; foo gh pc --fill`,
       'GH_CONFIG_DIR=$X foo gh pc --fill', 'GH_CONFIG_DIR=$X $G pc --fill',

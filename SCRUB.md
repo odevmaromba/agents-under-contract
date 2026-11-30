@@ -44,6 +44,7 @@ share live state with the original gate.
 | References to private issues and pull requests (4 numbers, 2 ranges) | Removed | `hooks/pr-gate.sh` (6 lines), `test/hooks/pr-gate.test.mjs` (7 lines), `test/hooks/lint-typecheck.test.mjs` (1 line) |
 | Labels of review findings written as a hash sign plus a number | "item N" | `hooks/pr-gate.sh`, `hooks/fs-guard.mjs`, `hooks/router-inject.sh`, `test/hooks/pr-gate.test.mjs` |
 | Name of a private branch | Removed | `test/hooks/pr-gate.test.mjs` (1 comment) |
+| Short commit hash of the private repository | "before the port" | `test/hooks/pr-gate.test.mjs` (1 comment) |
 | Absolute home path | `<CAMINHO-DESTE-REPO>` placeholder | `agents/auditor-escopo.md` (`tools:` line and 1 instruction) |
 | Home-relative paths into the private folder layout | `AUC_FROTA_DIR`, or a path relative to the script | `scripts/escopo-check.mjs` (3 code paths), `test/hooks/fs-guard.test.mjs` (3 command strings, now `~/dev/acme/...`) |
 | Name of a personal notes folder | `~/Notes` | `test/hooks/fs-guard.test.mjs` (1 line) |
@@ -67,6 +68,8 @@ Small, and on purpose. Everything else behaves as in the source.
    not shipped. The number of test cases is the same (369 at run time).
 5. `hooks/pr-gate.sh` and `hooks/fs-guard.mjs`: deny messages cite `git-workflow.md`.
 6. `hooks/pr-gate.sh`: the seal folder is `/tmp/auc-review-ok.d`.
+7. `package.json`: `engines.node` is `>=22` (was `>=18`). The suite was run on Node 22, 24 and 26 only, and
+   Node 18 and 20 are past their end of life.
 
 ## Comments translated to English
 
@@ -79,7 +82,9 @@ text. The replacement words they quote now appear in English inside comments.
   identifiers and the section names of the contract. Text between backticks and quoted literals inside
   comments also stayed as they were.
 - Not translated, because they are documents and not comments: `docs/`, `agents/`, `CLAUDE.md`.
-- Only comment text changed. Checked by script against the previous commit: outside comment text the 10
+- Review: a second pass by other reviewers read all 1,208 comment blocks against the Portuguese text and
+  corrected 54 of them (meaning lost or turned around, wrong technical sense, unclear English).
+- Only comment text changed. Checked by script against the Portuguese version: outside comment text the 10
   files are byte-identical; the syntax tree of the 8 JavaScript files is equal; the syntax tree of the
   Python program inside `hooks/pr-gate.sh` is equal, docstrings aside; the test suite gives the same result
   (604 of 604).
@@ -98,9 +103,7 @@ text. The replacement words they quote now appear in English inside comments.
 - Deny messages, program output, test names and identifiers are in Portuguese. Code comments are in English.
 - The word `lv7` (name of the review gate) appears in messages and comments.
 - Internal audit labels and dates remain in comments (examples: `HS-04`, `EC003`, `M18`, `rev-12`, `D9`,
-  "round 17"). They point to documents that are not shipped.
-- One short commit hash of the private repository remains in a test comment
-  (`test/hooks/pr-gate.test.mjs`).
+  "round 17"). They point to documents that are not shipped. The README glossary says so.
 - The budget numbers in `scripts/escopo-check.mjs` are measurements of one fleet.
 - `hooks/fs-guard.mjs` allows recursive delete under `~/dev`. That is a folder convention.
 - The example list of approved MCP servers in `scripts/escopo-check.mjs` names four public servers.
