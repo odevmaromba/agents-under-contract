@@ -878,9 +878,9 @@ describe('pr-gate — push direto em main/master', () => {
   it('o deny guarda o prefixo que o B.2 casa e cita um doc que existe (PD10)', () => {
     const r = bash('git push origin master');
     assert.equal(r.decision, 'deny');
-    // needle of `celulas.mjs` and `julgar.sh` (audit 2026-09-11-contexto-orquestracao)
+    // prefix that two scripts of the original setup search for (internal audit, 2026-09-11)
     assert.ok(r.reason.startsWith("Push direto em 'master' bloqueado"), r.reason);
-    // the body of ~/.claude/rules/git-workflow.md was moved out in wave 2; the detail lives in docs/git-workflow.md
+    // the hook cites only git-workflow.md, which ships as docs/git-workflow.md
     assert.deepEqual([...new Set(readFileSync(HOOK, 'utf8').match(/git-workflow[\w-]*\.md/g))],
       ['git-workflow.md']);
     assert.ok(existsSync(resolve(dirname(HOOK_REAL), '../docs/git-workflow.md')));
@@ -2770,7 +2770,7 @@ describe('pr-gate — lv7 rodada 4 (2026-10-05): leitura do bash 3.2, for, env d
 
 describe('pr-gate — lv7 rodada 4, verificação (2026-10-05): pager, cabeça $( ), aritmética, case, env, NUL', () => {
   // Findings of the round 4 verification (reviewer + harness with real push in bash 5/3.2/zsh). Gaps
-  // that remain open are in docs/backlog.md (pr-gate.sh — gaps abertos).
+  // that remain open are tracked in a private backlog.
   const M = REPO_MASTER;
   const F = REPO_FEAT;
   const nega = (cs, cwd) => { for (const c of cs) assert.equal(bash(c, cwd).decision, 'deny', JSON.stringify(c)); };
@@ -3090,7 +3090,7 @@ describe('pr-gate — fail-closed em timeout e hook quebrado (audit 2026-10-05 H
   });
 });
 
-describe('pr-gate — re-review lv7 T1 2026-10-05 (falsos positivos do c330cfa, ctx_call, wrapper)', () => {
+describe('pr-gate — re-review lv7 T1 2026-10-05 (falsos positivos de um commit anterior, ctx_call, wrapper)', () => {
   it('falso positivo: regex `.*` em código inline de interpretador não é glob de shell (H2)', () => {
     for (const cmd of [
       `node -e "console.log('abc'.replace(/.*/, ''))"`,

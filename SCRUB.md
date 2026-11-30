@@ -44,7 +44,8 @@ share live state with the original gate.
 | References to private issues and pull requests (4 numbers, 2 ranges) | Removed | `hooks/pr-gate.sh` (6 lines), `test/hooks/pr-gate.test.mjs` (7 lines), `test/hooks/lint-typecheck.test.mjs` (1 line) |
 | Labels of review findings written as a hash sign plus a number | "item N" | `hooks/pr-gate.sh`, `hooks/fs-guard.mjs`, `hooks/router-inject.sh`, `test/hooks/pr-gate.test.mjs` |
 | Name of a private branch | Removed | `test/hooks/pr-gate.test.mjs` (1 comment) |
-| Short commit hash of the private repository | "before the port" | `test/hooks/pr-gate.test.mjs` (1 comment) |
+| Short commit hashes of the private repository (2) | "before the port", "de um commit anterior" | `test/hooks/pr-gate.test.mjs` (1 comment, 1 test name) |
+| Names of private scripts and internal documents that are not shipped (8) | Neutral wording ("a log probe", "the operator checklist", "an internal context audit", "another gate of the original setup", "a private backlog") | `hooks/pr-gate.sh` (2 comments), `scripts/escopo-check.mjs` (2 comments), `test/hooks/pr-gate.test.mjs` (3 comments) |
 | Absolute home path | `<CAMINHO-DESTE-REPO>` placeholder | `agents/auditor-escopo.md` (`tools:` line and 1 instruction) |
 | Home-relative paths into the private folder layout | `AUC_FROTA_DIR`, or a path relative to the script | `scripts/escopo-check.mjs` (3 code paths), `test/hooks/fs-guard.test.mjs` (3 command strings, now `~/dev/acme/...`) |
 | Name of a personal notes folder | `~/Notes` | `test/hooks/fs-guard.test.mjs` (1 line) |

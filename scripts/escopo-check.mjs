@@ -84,8 +84,8 @@ const R9_RET_TOK_TETO_DIV4 = 496; // the same ruler by ÷4; goes into the report
 const R9_RET_TOK_FRACAO = 0.5; // verdict only when it goes past half of the executions of the type
 
 /* ────────────────────────────────────────────────────────────────────────────
- * Budget vN — approved at the Phase 6 checkpoint (block D of
- * `decisoes/operador-fase6.md`), text in `05-plano.md` §5 "Texto literal da seção".
+ * Budget vN — approved at the Phase 6 checkpoint of an internal context audit (block D of the
+ * operator decisions; the text is in section 5 of the audit plan).
  *
  * Rule that governs the whole block, and it is the first of the budget: **every number
  * carries the instrument**. ORÇ-1 is the `/context` Total, entrypoint `sdk-cli`,
@@ -212,8 +212,8 @@ function mdRecursivo(dir, acc = []) {
 }
 
 function mcpAprovados() {
-  // the approved list lives as data in `config/mcp-aprovados.json` (`{ "aprovados": [...] }`) in the repo
-  // where this script lives; without the file, the example list of the `return` below applies
+  // the approved list can live as data in `config/mcp-aprovados.json` (`{ "aprovados": [...] }`) in the repo
+  // where this script lives (not shipped); without the file, the example list of the `return` below applies
   const candidatos = [join(dirname(new URL(import.meta.url).pathname), '..', 'config', 'mcp-aprovados.json')];
   for (const c of candidatos) {
     try {
@@ -1252,7 +1252,7 @@ function main() {
   process.exit(ok ? 0 : 1);
 }
 
-// Same net that `scripts/posupdate-gate.mjs` already has: an unexpected error comes out readable and with
+// Same net as another gate of the original setup: an unexpected error comes out readable and with
 // its OWN exit code. Without this, an exception became a stack trace with exit 1 — the same code
 // as "rule failed" —, with no output JSON, and whoever automates the gate read "repo outside the
 // contract" where the right reading is "the gate did not run". A gate that crashes is worse than a gate that

@@ -2849,7 +2849,7 @@ _PR_GRAPHQL = re.compile(r"createPullRequest\s*\(")    # the mutation; file/test
 # argv with literal "pr", "create" in a program that has the literal "gh" (`spawnSync("gh", ["pr", "create"])`
 # too), or the command string handed to something that runs a shell (`os.system("gh pr create")`,
 # `execSync(`gh pr create`)`, `shlex.split(..)`, helper `sh(..)`/`run_cmd(..)`, `["bash", "-c", ".."]`).
-# A loose mention does not match: print/echo, `.split("gh pr create")` of a log parser, the data of sonda-log.mjs and
+# A loose mention does not match: print/echo, `.split("gh pr create")` of a log parser, the data of a log probe and
 # the `command: "gh pr create"` of pr-gate.test.mjs. A comment or docstring with the WHOLE form matches (asks for
 # the lv7 without opening a PR; no file in the ecosystem has this today). Left to the sandbox: argv built in
 # pieces (`a = ["gh", "pr"]; a += [sub]`), command in a variable before system(), helper with another name
@@ -5639,7 +5639,7 @@ def principal(tool, cmd, cwd, prof=0, herdado=None):
             forca = any(re.fullmatch(r"--force(-with-lease)?(=.*)?", a) or re.fullmatch(r"-[vqnfdu46]*f[vqnfdu46]*", a)
                         for a in resto)
             # `--dry-run` is NOT an exception: `git push --dry-run origin master` -> deny is the operator
-            # probe showing that the guard loaded (10-roteiro-operador.md, step 5).
+            # probe showing that the guard loaded (step 5 of the operator checklist).
             livres = operandos_push(resto)
             com_repo = any(a.startswith("--repo=") for a in resto)
             repo_flag = ""
